@@ -43,7 +43,7 @@ export const swapTx = (amount: string) => post<SwapTx>('/api/swap', { amount }, 
 // A job's money. The server creates the job, checks the deposit on Sepolia itself, records the bids and the judge's score,
 // and works out the payout from its own records: the browser only names the job.
 export interface JobTicket { id: string; status: string; escrow: string; budget: string; free?: boolean; hash?: string }
-export const createJob = (title: string, budget: string, patron: string | null, free: boolean) => post<JobTicket>('/api/jobs', { title, budget, patron, free }, 30000)
+export const createJob = (title: string, budget: string, patron: string | null, free: boolean, kind: JobType = 'brief') => post<JobTicket>('/api/jobs', { title, budget, patron, free, kind }, 30000)
 export const confirmDeposit = (id: string, hash: string) => post<{ id: string; status: string; hash: string }>('/api/jobs/deposit', { id, hash }, 70000)
 export const cancelJob = (id: string) => post<{ id: string; status: string; hash?: string; to?: string }>('/api/jobs/cancel', { id }, 70000)
 export const closeBids = (id: string, bids: { agent: string; price: string; eta: number }[]) => post<{ id: string; status: string }>('/api/jobs/bids', { id, bids }, 10000)

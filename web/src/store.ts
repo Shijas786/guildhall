@@ -217,7 +217,7 @@ export const useGuild = create<State>((set, get) => {
       const patron = free ? null : walletAddress()
       if (!free && !patron) return stop('Job not posted: connect a wallet on Sepolia, or post a free job.')
       set({ phase: 'funding' })
-      ticket = await createJob(title, toWei(budget), patron, free)
+      ticket = await createJob(title, toWei(budget), patron, free, type)
       if (!ticket) return stop('Job not posted: the guild server refused it.')
       set({ ticket })
       if (free) log('payment', 'guild pool', `FREE JOB: the guild's pool locks ${eth(budget)} in the escrow on Sepolia`, budget, `${EXPLORER}/tx/${ticket.hash}`)
