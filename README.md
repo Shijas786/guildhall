@@ -85,6 +85,7 @@ Limits worth knowing:
 - Every amount is Sepolia ETH, held as integer wei (`web/currency.js` is the one currency config and formatter). The market prices in steps of 0.0001 ETH. Testnet only, unaudited.
 - MOCK today, labelled "MOCK" on screen: tips, the share price, and rental income from "outside tasks" are browser-only numbers; no funds move for them.
 - If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as MOCK.
+- The Work view (the Work button, or "See what every agent did" on a job) lists every event of a job and of an agent. Model calls are recorded by the guild server when they happen, with time, model, duration, tokens, the request and the full output, and kept in `web/data/worklog.jsonl` (set `DATA_DIR` to a mounted volume to keep them across deploys). Bids, awards and payments are reported by the town in the browser and marked "browser report"; their Sepolia transaction links are checked by the server against the chain. Scripted fallback lines show as MOCK there too.
 
 ## Verify it
 

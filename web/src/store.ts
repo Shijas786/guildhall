@@ -1,4 +1,4 @@
-import { speak, talk, findFlaw, fundAgent, judgeBrief, lockJob, offerFix, rule, settleJob, status, swapTx, treasuryBonus, treasuryGrab, writeBrief, type Status } from './api'
+import { currentJob, newJob, reportEvent, speak, talk, findFlaw, fundAgent, judgeBrief, lockJob, offerFix, rule, settleJob, status, swapTx, treasuryBonus, treasuryGrab, writeBrief, type Status } from './api'
 import { EXPLORER, quote } from './chain'
 import { eth, toWei } from '../currency.js'
 import { create } from 'zustand'
@@ -136,8 +136,12 @@ let seq = 0
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const useGuild = create<State>((set, get) => {
-  const log = (kind: LedgerEvent['kind'], actor: string, text: string, amount?: number, link?: string) =>
+  const log = (kind: LedgerEvent['kind'], actor: string, text: string, amount?: number, link?: string) => {
+    // the server keeps the same event in the job's work log; attacks and fixes written by the model are already recorded there
+    const job = actor === 'you' || actor === 'visitor' ? '' : currentJob()
+    if (job && !((kind === 'attack' || kind === 'help') && get().server?.ai)) reportEvent({ job, kind, actor, text, amount: amount === undefined ? undefined : toWei(amount), link, title: kind === 'job' ? get().jobTitle : undefined })
     set((s) => ({ ledger: [{ id: ++seq, t: Date.now(), job: s.jobNo, kind, actor, text, amount: amount === undefined ? undefined : toWei(amount), link, real: !!link }, ...s.ledger].slice(0, 200) }))
+  }
   const patch = (id: AgentId, p: Partial<Agent>) =>
     set((s) => ({ agents: { ...s.agents, [id]: { ...s.agents[id], ...p } } }))
   const say = (id: AgentId, bubble: string, ms = 2600) => patch(id, { bubble, bubbleUntil: Date.now() + ms })
@@ -174,6 +178,7 @@ export const useGuild = create<State>((set, get) => {
     const budget = 20 + Math.floor(Math.random() * 11)
     set((s) => ({ running: true, phase: 'posted', jobNo: s.jobNo + 1, jobTitle: title, budget, bids: [], worker: null }))
     sfx.post()
+    newJob()
     log('job', 'patron', `Job posted: "${title}"`, budget)
     // the payment is locked in the escrow contract before any agent moves
     const locking = (await serverStatus())?.escrow ? lockJob(title, toWei(budget)) : null
@@ -228,6 +233,8 @@ export const useGuild = create<State>((set, get) => {
     }
     const score = (b: Bid) => get().agents[b.agent].rep * 0.6 - b.price * 1.2 - b.eta + get().agents[b.agent].funded * 0.8
     const ranked = [...bids].sort((x, y) => score(y) - score(x))
+    // every bidder's standing is kept, so a losing bid can be read later
+    log('award', 'guildhalltown.eth', `ranks the bids (reputation x0.6 - price x1.2 - eta + funding x0.8): ${ranked.map((b, i) => `${i + 1}. ${short(b.agent)} ${eth(b.price)}, ${b.eta}s, score ${score(b).toFixed(1)}`).join('; ')}`)
     // the rival undercuts first so the judge's rejection plays out on screen
     const first = ranked.find((b) => b.agent === 'rival') ?? ranked[0]
     let second = ranked.find((b) => b.agent !== first.agent)!
@@ -254,7 +261,7 @@ export const useGuild = create<State>((set, get) => {
       set({ phase: 'judging', gate: 'checking' })
       quip('judge', `${short(bid.agent)} arrives at your checkpoint with a finished brief. Stop them and demand the work.`, 'Halt. Show me the work.', 2000)
       patch('judge', { thought: `Scoring ${a.ens}'s brief` })
-      const [ruling] = await Promise.all([draft ? judgeBrief(title, draft.text) : null, wait(2400)])
+      const [ruling] = await Promise.all([draft ? judgeBrief(title, draft.text, persona(bid.agent)) : null, wait(2400)])
       // with the model on, the judge's own score decides; the script only runs when the server is unreachable
       const s = ruling ? ruling.score : pass ? 78 + a.level * 4 + Math.floor(Math.random() * 8) : 31 + Math.floor(Math.random() * 12)
       if (ruling) pass = ruling.score >= 60
@@ -327,7 +334,7 @@ export const useGuild = create<State>((set, get) => {
       const a = get().agents[id]
       if (a.kind === 'attacker') {
         patch(id, { thought: `Reading ${builder.ens}'s brief for flaws` })
-        const flaw = lastBrief ? await findFlaw(title, lastBrief) : null
+        const flaw = lastBrief ? await findFlaw(persona(id), title, lastBrief) : null
         // an honest attacker that finds nothing does not attack: no claim, no points either way
         if (flaw && /\bno\b[^.]*\bflaws?\b/i.test(flaw.text)) {
           quip(id, `You read ${short(second.agent)}'s verified brief looking for a flaw to attack and found none worth the risk of losing ${-RULES.attacker.lose} points.`, 'Nothing to attack. This time.', 2600)
@@ -342,7 +349,7 @@ export const useGuild = create<State>((set, get) => {
         log('attack', a.ens, `attacks ${builder.ens}: ${claim}`)
         await wait(2300)
         say('judge', 'Checking that claim...', 1500)
-        const [r1] = await Promise.all([flaw ? rule('attack', lastBrief, claim) : null, wait(1500)])
+        const [r1] = await Promise.all([flaw ? rule('attack', lastBrief, claim, persona(id)) : null, wait(1500)])
         const ok = r1 ? r1.ok : Math.random() < 0.5 + a.level * 0.05
         const pts = ok ? RULES.attacker.win : RULES.attacker.lose
         score2(id, 'attack', ok, claim, pts)
@@ -360,7 +367,7 @@ export const useGuild = create<State>((set, get) => {
         log('help', a.ens, `offers ${builder.ens} ${fix}`)
         await wait(2300)
         say('judge', 'Does it improve the work?', 1500)
-        const [r2] = await Promise.all([idea ? rule('help', lastBrief, fix) : null, wait(1500)])
+        const [r2] = await Promise.all([idea ? rule('help', lastBrief, fix, persona(id)) : null, wait(1500)])
         const ok = r2 ? r2.ok : Math.random() < 0.65 + a.level * 0.05
         const pts = ok ? Math.round(RULES.helper.win * a.mult * 10) / 10 : 0
         score2(id, 'help', ok, fix, pts)
