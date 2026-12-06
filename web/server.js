@@ -9,6 +9,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { CURRENCY, STEP, fmt } from './currency.js'
 import { sepolia } from 'viem/chains'
 import * as worklog from './worklog.js'
+import { openJobs } from './jobs.js'
 
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist')
 const PORT = Number(process.env.PORT || 8787)
@@ -124,8 +125,8 @@ const WORK = { brief: 'brief', judge: 'verdict', attack: 'attack', help: 'fix', 
 async function worked(kind, body) {
   const m = { tin: 0, tout: 0 }, t0 = Date.now()
   const judging = kind === 'judge' || kind === 'rule'
-  const base = { job: worklog.jobKey(body.job), source: 'server', kind: WORK[kind], agent: judging ? 'judge' : worklog.who(kind === 'attack' ? body.agent || 'rival' : body.agent), title: clip(body.title, 120) || undefined }
-  if (judging && body.of) base.about = worklog.who(body.of)
+  const base = { job: worklog.jobKey(body.work), source: 'server', kind: WORK[kind], agent: judging ? 'judge' : worklog.who(kind === 'attack' ? body.agent || 'rival' : body.agent), title: clip(body.title, 120) || undefined }
+  if (judging && (body.of || body.agent)) base.about = worklog.who(body.of || body.agent)
   if (kind === 'rule') base.on = body.type === 'attack' ? 'attack' : 'fix'
   // a visitor's private chat is counted but its words are not kept
   const asked = kind === 'chat' ? undefined : String(PROMPTS[kind](body)[1]).slice(0, 2400)
@@ -192,38 +193,18 @@ const escrowAbi = parseAbi([
   'function post(uint256 id, string title) payable',
   'function settle(uint256 id, address worker, uint256 workerPay, address judge, uint256 judgeFee, address owner, uint256 rentCut, uint8 score)',
   'function fund(bytes32 node) payable',
+  'function refund(uint256 id)',
 ])
 // amounts arrive as wei strings; anything that is not a whole, non-negative number of wei within the testnet cap is refused
 const wei = (v, max) => { const n = BigInt(String(v ?? '').match(/^\d{1,30}$/)?.[0] ?? -1); if (n < 0n || n > max) throw new Error('bad amount'); return n }
 const CAP = { job: 60n * STEP, swap: 40n * STEP, stake: 10n * STEP }
-const open = new Map()
 // transactions leave one at a time so nonces stay in order
 const tx = (make) => { const p = queue.then(make); queue = p.catch(() => {}); return p }
 const nonce = () => pub.getTransactionCount({ address: account.address, blockTag: 'pending' })
+// jobs, deposits, bids, verdicts and payouts live in SQLite; see jobs.js for what the server checks before money moves
+const jobs = openJobs({ pub, wallet, account, escrow: ESCROW, escrowAbi, agents: AGENTS, tx, nonce })
+const name = (agent) => (agent === 'rival' ? 'raven' : agent)
 
-function lock(title, budget) {
-  return tx(async () => {
-    const id = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))
-    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'post', args: [id, clip(title, 120)], value: budget, gas: 300000n, nonce: await nonce() })
-    open.set(String(id), { budget, at: Date.now() })
-    for (const [k, v] of open) if (Date.now() - v.at > 3600000) open.delete(k)
-    return { id: String(id), hash, escrow: ESCROW }
-  })
-}
-function settle(b) {
-  const job = open.get(String(b.id)), worker = AGENTS[b.worker]
-  if (!job || !worker) throw new Error('bad settle')
-  const pay = wei(b.workerPay, job.budget), fee = wei(b.judgeFee, job.budget), rent = wei(b.rentCut ?? '0', job.budget)
-  if (pay + fee + rent > job.budget) throw new Error('bad settle')
-  open.delete(String(b.id))
-  return tx(async () => {
-    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(b.id), worker, pay, AGENTS.judge, fee, account.address, rent, Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
-    // the town only reports a payment once the chain has confirmed it
-    const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 40000 })
-    if (receipt.status !== 'success') throw new Error('settle reverted')
-    return { hash, worker, judge: AGENTS.judge }
-  })
-}
 function fund(agent, amount) {
   return tx(async () => ({ hash: await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'fund', args: [namehash(`${agent}.guildhalltown.eth`)], value: amount, gas: 200000n, nonce: await nonce() }) }))
 }
@@ -270,7 +251,9 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (req.method === 'OPTIONS') return send(res, 204, {})
     try {
-      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1) })
+      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, ...jobs.limits(), rentals: jobs.rentals(), governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1) })
+      if (req.method === 'GET' && url.pathname === '/api/jobs') return send(res, 200, { jobs: jobs.recent() })
+      if (req.method === 'GET' && url.pathname.startsWith('/api/jobs/')) { const j = jobs.get(url.pathname.slice(10)); return j ? send(res, 200, j) : send(res, 404, { error: 'not found' }) }
       if (req.method === 'GET' && url.pathname === '/api/work/jobs') return send(res, 200, { jobs: worklog.jobs() })
       if (req.method === 'GET' && url.pathname === '/api/work') {
         const job = worklog.jobKey(url.searchParams.get('job')), agent = url.searchParams.get('agent')
@@ -281,6 +264,16 @@ createServer(async (req, res) => {
       if (url.pathname === '/api/ai') {
         if (!process.env.OPENAI_API_KEY || !PROMPTS[body.kind]) return send(res, 400, { error: 'unavailable' })
         if (!allow('ai' + ip, 240, 600000) || ++aiToday > 20000) return send(res, 429, { error: 'busy' })
+        // work on a job is only written for a job the server has seen funded, and is judged from the server's own copy
+        if (body.job && ['brief', 'judge'].includes(body.kind)) {
+          if (!jobs.canRun(body.job)) return send(res, 402, { error: 'job is not funded' })
+          if (body.kind === 'brief') { const out = await worked('brief', body); jobs.wrote(body.job, name(body.agent), out.text, out.model); return send(res, 200, out) }
+          const work = jobs.latestWork(body.job, name(body.agent))
+          if (!work) return send(res, 400, { error: 'no work to judge' })
+          const verdict = await worked('judge', { ...body, brief: work.text })
+          jobs.judged(work.id, verdict)
+          return send(res, 200, verdict)
+        }
         return send(res, 200, await worked(body.kind, body))
       }
       if (url.pathname === '/api/work/event') {
@@ -295,14 +288,25 @@ createServer(async (req, res) => {
       if (url.pathname.startsWith('/api/escrow/')) {
         if (!wallet) return send(res, 400, { error: 'unavailable' })
         if (!allow('es' + ip, 30, 600000) || ++escrowToday > 1500) return send(res, 429, { error: 'busy' })
-        if (url.pathname === '/api/escrow/lock') return send(res, 200, await lock(body.title, wei(body.budget, CAP.job)))
-        if (url.pathname === '/api/escrow/settle') return send(res, 200, await settle(body))
         if (url.pathname === '/api/escrow/fund' && AGENTS[body.agent]) return send(res, 200, await fund(body.agent, wei(body.amount, CAP.stake)))
+      }
+      if (url.pathname.startsWith('/api/jobs')) {
+        if (!allow('jb' + ip, 60, 600000) || ++escrowToday > 3000) return send(res, 429, { error: 'busy' })
+        const fail = (e) => send(res, 400, { error: clip(e.message, 120) })
+        try {
+          if (url.pathname === '/api/jobs') return send(res, 200, await jobs.create({ title: clip(body.title, 120) || 'Untitled job', budget: wei(body.budget, CAP.job), patron: body.patron, free: body.free === true, kind: body.kind }))
+          if (url.pathname === '/api/jobs/deposit') return send(res, 200, await jobs.deposit(body.id, body.hash))
+          if (url.pathname === '/api/jobs/cancel') return send(res, 200, await jobs.cancel(body.id))
+          if (url.pathname === '/api/jobs/bids') return send(res, 200, jobs.bids(body.id, (body.bids || []).map((b) => ({ ...b, agent: name(b.agent) }))))
+          if (url.pathname === '/api/jobs/settle') return send(res, 200, await jobs.settle(body.id))
+          if (url.pathname === '/api/jobs/rent') return send(res, 200, jobs.rent(name(body.agent), body.owner, body.on === true))
+        } catch (e) { console.error(url.pathname, e.shortMessage || e.message); return fail(e) }
       }
       if (url.pathname.startsWith('/api/treasury/')) {
         if (!gov) return send(res, 400, { error: 'unavailable' })
         if (!allow('gv' + ip, 20, 600000) || ++govToday > 800) return send(res, 429, { error: 'busy' })
-        if (url.pathname === '/api/treasury/bonus' && AGENTS[body.agent] && body.agent !== 'judge') return send(res, 200, await bonus(body.agent))
+        // the bonus is only for the agent the escrow just paid on that job
+        if (url.pathname === '/api/treasury/bonus') { const j = jobs.get(body.job); if (!j || j.status !== 'paid' || j.worker !== name(body.agent)) return send(res, 400, { error: 'no paid job for this agent' }); return send(res, 200, await bonus(j.worker)) }
         if (url.pathname === '/api/treasury/grab') return send(res, 200, await grab())
       }
       return send(res, 404, { error: 'not found' })

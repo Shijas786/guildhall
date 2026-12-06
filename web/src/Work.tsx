@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { currentJob, workJobs, workOf, type WorkEvent, type WorkJob } from './api'
 import { fmt } from '../currency.js'
 import { sfx } from './sound'
+import { useGuild } from './store'
 
 export const useWork = create<{ at: null | { job?: string; agent?: string }; open: (at: null | { job?: string; agent?: string }) => void }>((set) => ({
   at: null,
@@ -76,6 +77,7 @@ export default function Work() {
   const agent = at?.agent
   const job = agent ? undefined : at?.job ?? jobs?.[0]?.job
   const live = currentJob()
+  const running = useGuild((g) => g.running)
 
   useEffect(() => { let on = true; const load = () => workJobs().then((j) => on && setJobs((p) => j ?? p ?? null)); load(); const i = setInterval(load, 4000); return () => { on = false; clearInterval(i) } }, [])
   useEffect(() => {
@@ -92,8 +94,8 @@ export default function Work() {
   const titles = useMemo(() => new Map((jobs ?? []).map((j) => [j.job, j.title])), [jobs])
   const list = events ?? []
   const shown = list.filter((e) => (filter === 'all' || GROUP[e.kind] === filter) && (!only || e.agent === only))
-  // a job is over once nothing has been recorded for it for a while; until then a missing brief is not yet a fact
-  const over = !!meta && (job !== live || Date.now() - meta.t1 > 20000)
+  // until the town has finished the job, a missing brief is not yet a fact
+  const over = !!meta && (job !== live || !running)
   const calls = list.filter((e) => e.source === 'server')
   const mine = agent ? list.filter((e) => e.agent === agent) : []
   const aiMine = mine.filter((e) => e.source === 'server' && !e.error)
