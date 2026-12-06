@@ -1,5 +1,6 @@
+import { fmt, toWei } from '../currency.js'
 // Read-only calls to public contracts on Sepolia. No wallet, no keys in the browser.
-import { createPublicClient, fallback, formatUnits, http, parseAbi, parseEther } from 'viem'
+import { createPublicClient, fallback, formatUnits, http, parseAbi } from 'viem'
 import { sepolia } from 'viem/chains'
 
 export const EXPLORER = 'https://sepolia.etherscan.io'
@@ -18,14 +19,14 @@ const quoterAbi = parseAbi([
 
 export interface Quote { weth: string; usdc: string; block: number; link: string }
 
-// one guild coin is priced as 0.0001 WETH; the quote is whatever the WETH/USDC 0.05% pool says right now
+// the quote for a number of 0.0001 ETH steps is whatever the WETH/USDC 0.05% pool says right now
 export async function quote(coins: number): Promise<Quote | null> {
-  const weth = (coins * 0.0001).toFixed(4)
+  const amountIn = BigInt(toWei(coins)), weth = fmt(amountIn).replace(' ETH', '')
   try {
     const run = Promise.all([
       client.simulateContract({
         address: QUOTER, abi: quoterAbi, functionName: 'quoteExactInputSingle',
-        args: [{ tokenIn: WETH, tokenOut: USDC, amountIn: parseEther(weth), fee: 500, sqrtPriceLimitX96: 0n }],
+        args: [{ tokenIn: WETH, tokenOut: USDC, amountIn, fee: 500, sqrtPriceLimitX96: 0n }],
       }),
       client.getBlockNumber(),
     ])

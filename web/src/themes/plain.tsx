@@ -1,3 +1,4 @@
+import { eth } from '../../currency.js'
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
@@ -20,7 +21,7 @@ function Payout() {
     if (wheel.current) wheel.current.rotation.z = phase === 'idle' ? 0 : clock.elapsedTime * (open ? 4 : 0.6)
   })
   return (
-    <group position={[GOAL[0], 0, GOAL[1] + 0.6]}>
+    <group position={[GOAL[0], 0, GOAL[1] + 0.6]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('ethereum') }}>
       <mesh position={[0, 1, 0]} castShadow><boxGeometry args={[2.6, 2, 1.6]} /><Hatch c="#ffd98a" /><Line /></mesh>
       <mesh position={[0, 1, 0.81]}><circleGeometry args={[0.8, 24]} /><Fill c={INK} /></mesh>
       {[0, 1, 2].map((i) => <mesh key={i} position={[-0.3 + i * 0.3, 0.45 + i * 0.05, 0.6]}><cylinderGeometry args={[0.2, 0.2, 0.3, 12]} /><Fill c={CREAM} /></mesh>)}
@@ -29,7 +30,7 @@ function Payout() {
         <mesh ref={wheel} position={[0.8, 0, 0.1]}><torusGeometry args={[0.35, 0.05, 6, 6]} /><Fill c={INK} /></mesh>
       </group>
       <Html position={[0, 2.7, 0]} center distanceFactor={22} zIndexRange={[5, 0]}>
-        <div className={`tag sign ${open ? 'hot' : ''}`}>{phase === 'idle' ? 'escrow' : open ? `escrow · ${budget} G released` : `escrow · ${budget} G locked`}</div>
+        <div className={`tag sign click ${open ? 'hot' : ''}`} onClick={() => useGuild.getState().openInfo('ethereum')}>{phase === 'idle' ? 'escrow · Ethereum Sepolia' : open ? `escrow · ${eth(budget)} released` : `escrow · ${eth(budget)} locked`}</div>
       </Html>
     </group>
   )

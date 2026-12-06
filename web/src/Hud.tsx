@@ -6,6 +6,13 @@ import { useSky } from './sky'
 
 const WX = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }
 import { theme } from './themes'
+import { CURRENCY, eth } from '../currency.js'
+import Info from './Info'
+import { WalletBar, useWallet } from './Wallet'
+import { useConnectModal, useChainModal } from '@rainbow-me/rainbowkit'
+
+// every amount on screen goes through this: the real ETH value with its network tag
+export const Eth = ({ v }: { v: number }) => <span className="eth">{eth(v)}<i className="net">{CURRENCY.network}</i></span>
 
 const PHASE: Record<string, string> = {
   idle: 'Town is quiet. Post a job.',
@@ -31,6 +38,11 @@ function EnsLine({ name }: { name: string }) {
 
 export default function Hud({ onProof }: { onProof: () => void }) {
   const s = useGuild()
+  const w = useWallet()
+  const { openConnectModal } = useConnectModal()
+  const { openChainModal } = useChainModal()
+  // money actions need a connected wallet on Sepolia; watching does not
+  const guard = (run: () => void) => { if (w.ready) run(); else if (w.wrong) openChainModal?.(); else openConnectModal?.() }
   const [title, setTitle] = useState('')
   const [music, setMusic] = useState(false)
   const [tab, setTab] = useState<'talk' | 'ledger'>('talk')
@@ -46,18 +58,19 @@ export default function Hud({ onProof }: { onProof: () => void }) {
     <div className="hud">
       <div className="panel meter">
         <div className="brand">GUILDHALL</div>
-        <div className={`profit ${profit > 0 ? 'up' : ''}`}>{profit >= 0 ? '+' : ''}{profit} G</div>
+        <div className={`profit ${profit > 0 ? 'up' : ''}`}>{profit >= 0 ? '+' : ''}<Eth v={profit} /></div>
         <div className="sub">profit · margin {margin}%</div>
-        <div className="row"><span>Revenue</span><b>{s.revenue} G</b></div>
-        <div className="row"><span>Cost</span><b>{s.cost} G</b></div>
+        <div className="row"><span>Revenue</span><b><Eth v={s.revenue} /></b></div>
+        <div className="row"><span>Cost</span><b><Eth v={s.cost} /></b></div>
         <div className="row"><span>Jobs done</span><b>{s.agents.foreman.jobs}</b></div>
-        <div className="row"><span>Rental income</span><b>{s.rentTotal} G</b></div>
-        <div className="sim">{s.server?.ai ? 'live AI agents' : 'scripted agents'} · {s.server?.swap ? 'real swaps on Sepolia' : 'simulated swaps'} · see Proof</div>
+        <div className="row"><span>Rental income</span><b><Eth v={s.rentTotal} /></b></div>
+        <div className="sim">{s.server?.ai ? 'live AI agents' : 'MOCK: scripted agents'} · {s.server?.swap ? 'real swaps on Sepolia' : 'MOCK swaps'} · see Proof</div>
       </div>
 
+      <WalletBar />
       <div className="panel top">
         <div className={`phase ${s.phase}`}>{PHASE[s.phase]}</div>
-        {s.jobTitle && s.phase !== 'idle' && <div className="job">#{s.jobNo} “{s.jobTitle}” · {s.budget} G</div>}
+        {s.jobTitle && s.phase !== 'idle' && <div className="job">#{s.jobNo} “{s.jobTitle}” · <Eth v={s.budget} /></div>}
         {s.works.filter((w) => w.job === s.jobNo).length > 0 && (
           <div className="works">{s.works.filter((w) => w.job === s.jobNo).reverse().map((w) => (
             <button key={w.id} className={w.passed ? 'work ok' : 'work no'} onClick={() => s.read(w)}>
@@ -68,7 +81,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         {s.bids.length > 0 && (
           <div className="bids">{s.bids.map((b) => (
             <span key={b.agent} className={s.worker === b.agent ? 'bid win' : 'bid'}>
-              {s.agents[b.agent].ens.split('.')[0]} <b>{b.price} G</b> · {b.eta}s
+              {s.agents[b.agent].ens.split('.')[0]} <b><Eth v={b.price} /></b> · {b.eta}s
             </span>
           ))}</div>
         )}
@@ -79,7 +92,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         {board.map((a, i) => (
           <div key={a.id} className="row click" onClick={() => s.select(a.id)}>
             <span><i style={{ background: a.color }} />{i + 1}. {a.ens.split('.')[0]}</span>
-            <b>{a.points} pts · {a.gold} G</b>
+            <b>{a.points} pts · {eth(a.gold)}</b>
           </div>
         ))}
         <div className="btns">
@@ -92,8 +105,8 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       </div>
 
       <div className="panel post">
-        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && (s.postJob(title), setTitle(''))} />
-        <button className="primary" disabled={s.running} onClick={() => { s.postJob(title); setTitle('') }}>{s.running ? 'Job in progress…' : 'Post a job'}</button>
+        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => { s.postJob(title); setTitle('') })} />
+        <button className="primary" disabled={s.running} onClick={() => guard(() => { s.postJob(title); setTitle('') })}>{s.running ? 'Job in progress…' : w.ready ? 'Post a job' : w.wrong ? 'Switch to Sepolia' : 'Connect to post'}</button>
       </div>
 
       <div className="panel feed">
@@ -130,17 +143,18 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         </div>
       )}
 
+      {s.info && <Info />}
       {s.boardOpen && (
         <div className="proof" onClick={() => s.openBoard(false)}>
           <div className="sheet notice" onClick={(e) => e.stopPropagation()}>
             <button className="x" onClick={() => s.openBoard(false)}>×</button>
-            <h2>Notice board</h2>
-            <p>Top agent: <b>{board[0].ens}</b> ({board[0].kind}) with <b>{board[0].points} pts</b>. Scores are simulated in your browser.</p>
+            <h2>Leaderboard</h2>
+            <p>Top agent: <b>{board[0].ens}</b> ({board[0].kind}) with <b>{board[0].points} pts</b>. Points are scored in your browser from the judge's rulings; they are not money.</p>
             <table>
               <thead><tr><th>#</th><th>Agent</th><th>Type</th><th>Points</th><th>Attacks upheld</th><th>Helps accepted</th><th>Builds</th><th>Rent</th></tr></thead>
               <tbody>{board.filter((a) => a.id !== 'judge').map((a, i) => {
                 const n = (t: string) => `${a.contrib.filter((c) => c.type === t && c.ok).length}/${a.contrib.filter((c) => c.type === t).length}`
-                return <tr key={a.id} className="click" onClick={() => { s.openBoard(false); s.select(a.id) }}><td>{i + 1}</td><td>{a.ens}</td><td>{a.kind}</td><td><b>{a.points}</b></td><td>{n('attack')}</td><td>{n('help')}</td><td>{a.contrib.filter((c) => c.type === 'build' && c.ok).length}</td><td>{a.rented ? `${a.rentIncome} G` : '-'}</td></tr>
+                return <tr key={a.id} className="click" onClick={() => { s.openBoard(false); s.select(a.id) }}><td>{i + 1}</td><td>{a.ens}</td><td>{a.kind}</td><td><b>{a.points}</b></td><td>{n('attack')}</td><td>{n('help')}</td><td>{a.contrib.filter((c) => c.type === 'build' && c.ok).length}</td><td>{a.rented ? eth(a.rentIncome) : '-'}</td></tr>
               })}</tbody>
             </table>
             <h3>{board[0].ens.split('.')[0]}'s contributions</h3>
@@ -156,17 +170,17 @@ export default function Hud({ onProof }: { onProof: () => void }) {
           <div className="ens">{sel.ens}</div>
           <EnsLine name={sel.ens} />
           <div className="sub">{sel.role} · {sel.id === 'foreman' ? 'Guild hall' : sel.id === 'judge' ? 'Judge tower' : STAGES[sel.level - 1]} · level {sel.level}</div>
-          <div className="row"><span>Earnings</span><b>{sel.gold} G</b></div>
+          <div className="row"><span>Earnings</span><b><Eth v={sel.gold} /></b></div>
           <div className="row"><span>Reputation</span><b>{sel.rep}</b></div>
           <div className="row"><span>Jobs</span><b>{sel.jobs}</b></div>
-          <div className="row"><span>Share price</span><b>{(1 + sel.gold * 0.05 + sel.rep * 0.01).toFixed(2)} G</b></div>
+          <div className="row"><span>Share price</span><b><Eth v={Math.round(100 + sel.gold * 5 + sel.rep)} /> <i className="net mock">MOCK</i></b></div>
           {sel.id !== 'foreman' && sel.id !== 'judge' && <>
             <div className="row"><span>Points</span><b>{sel.points}{sel.kind === 'helper' ? ` · x${sel.mult}` : ''}</b></div>
             <div className="kinds">{(['attacker', 'builder', 'helper'] as Kind[]).map((k) => <button key={k} className={sel.kind === k ? 'on' : ''} disabled={s.running} onClick={() => s.setKind(sel.id, k)}>{k}</button>)}</div>
             <div className="sub">{RULES[sel.kind].blurb}</div>
-            <div className="row"><span>Funded</span><b>{sel.funded} G</b></div>
-            <div className="row"><span>Rental income</span><b>{sel.rentIncome} G</b></div>
-            <div className="kinds"><button onClick={() => s.fund(sel.id)}>Fund 5 G</button><button className={sel.rented ? 'on' : ''} onClick={() => s.toggleRent(sel.id)}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
+            <div className="row"><span>Funded</span><b><Eth v={sel.funded} /></b></div>
+            <div className="row"><span>Rental income</span><b><Eth v={sel.rentIncome} /></b></div>
+            <div className="kinds"><button onClick={() => guard(() => s.fund(sel.id))}>Fund {eth(5)}</button><button className={sel.rented ? 'on' : ''} onClick={() => guard(() => s.toggleRent(sel.id))}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
           </>}
           <div className="thought">“{sel.thought}”</div>
           <div className="chat">
@@ -177,7 +191,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             <input value={msg} maxLength={200} placeholder={`Ask ${sel.id === 'foreman' ? 'the guild master' : sel.ens.split('.')[0]} anything…`} onChange={(e) => setMsg(e.target.value)} />
             <button className="primary" disabled={!msg.trim() || !!s.typing}>Send</button>
           </form>
-          <button onClick={() => s.tip(sel.id)}>Tip 1 G</button>
+          <button onClick={() => guard(() => s.tip(sel.id))}>Tip {eth(1)}</button>
         </div>
       )}
     </div>

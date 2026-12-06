@@ -1,6 +1,6 @@
 # Guildhall security and correctness audit
 
-Scope: commit `2fb6fa4`, covering `contracts/GuildEscrow.sol`, `web/server.js`, `web/governance/`, and the React job/payment flow. The review focused on escrow/payment integrity, abuse of the public API, key handling, and user-visible correctness. `npm audit` reported no known dependency vulnerabilities; `npm run lint` and `npm run build` pass.
+Scope: the current `main` branch (including the Sepolia-ETH/wallet-connect changes through `169d75e`), covering `contracts/GuildEscrow.sol`, `web/server.js`, `web/governance/`, and the React job/payment flow. The review focused on escrow/payment integrity, abuse of the public API, key handling, and user-visible correctness. `npm audit` reported no known dependency vulnerabilities; `npm run lint` and `npm run build` pass.
 
 ## Fixed in this audit
 
@@ -10,6 +10,7 @@ Scope: commit `2fb6fa4`, covering `contracts/GuildEscrow.sol`, `web/server.js`, 
 4. **Judge JSON extraction was brittle.** The previous extraction could start at an inner `{` when model output contained braces in string values. JSON is now extracted from the first opening brace through the final closing brace.
 5. **Endpoint lookup accepted inherited object properties.** Values such as `constructor` could pass the prompt/agent checks. Endpoint validation now uses own-property checks.
 6. **Basic browser security headers were missing.** API and static responses now send `X-Content-Type-Options`, `Referrer-Policy`, and `X-Frame-Options`.
+7. **Zero-value financial operations were accepted by the API.** Job locks, swaps, and stake funding now require a positive wei amount. This does not fix direct zero-value calls to the immutable contract; see the remaining job-id finding below.
 
 ## Remaining findings
 

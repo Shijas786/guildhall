@@ -4,8 +4,9 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createPublicClient, createWalletClient, fallback, formatUnits, http, namehash, parseAbi, parseEther } from 'viem'
+import { createPublicClient, createWalletClient, fallback, formatUnits, http, namehash, parseAbi } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { CURRENCY, STEP, fmt } from './currency.js'
 import { sepolia } from 'viem/chains'
 
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist')
@@ -142,7 +143,9 @@ const escrowAbi = parseAbi([
   'function settle(uint256 id, address worker, uint256 workerPay, address judge, uint256 judgeFee, address owner, uint256 rentCut, uint8 score)',
   'function fund(bytes32 node) payable',
 ])
-const coin = (g) => parseEther((Math.max(0, Math.round(g)) * 0.0001).toFixed(4))
+// amounts arrive as wei strings; anything that is not a whole, non-negative number of wei within the testnet cap is refused
+const wei = (v, max, min = 0n) => { const n = BigInt(String(v ?? '').match(/^\d{1,30}$/)?.[0] ?? -1); if (n < min || n > max) throw new Error('bad amount'); return n }
+const CAP = { job: 60n * STEP, swap: 40n * STEP, stake: 10n * STEP }
 const open = new Map()
 // transactions leave one at a time so nonces stay in order
 const tx = (make) => { const p = queue.then(make); queue = p.catch(() => {}); return p }
@@ -151,20 +154,21 @@ const nonce = () => pub.getTransactionCount({ address: account.address, blockTag
 function lock(title, budget) {
   return tx(async () => {
     const id = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))
-    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'post', args: [id, clip(title, 120)], value: coin(budget), gas: 300000n, nonce: await nonce() })
+    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'post', args: [id, clip(title, 120)], value: budget, gas: 300000n, nonce: await nonce() })
     const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 75000 })
     if (receipt.status !== 'success') throw new Error('lock reverted')
     open.set(String(id), { budget, at: Date.now() })
     for (const [k, v] of open) if (Date.now() - v.at > 3600000) open.delete(k)
-    return { id: String(id), hash, eth: (budget * 0.0001).toFixed(4), escrow: ESCROW }
+    return { id: String(id), hash, escrow: ESCROW }
   })
 }
 function settle(b) {
   const id = String(b.id), job = open.get(id), worker = own(AGENTS, b.worker) ? AGENTS[b.worker] : null
-  const pay = Math.round(Number(b.workerPay)), fee = Math.round(Number(b.judgeFee)), rent = Math.round(Number(b.rentCut) || 0)
-  if (!job || !worker || !(pay >= 0 && fee >= 0 && rent >= 0) || pay + fee + rent > job.budget) throw new Error('bad settle')
+  if (!job || !worker) throw new Error('bad settle')
+  const pay = wei(b.workerPay, job.budget), fee = wei(b.judgeFee, job.budget), rent = wei(b.rentCut ?? '0', job.budget)
+  if (pay + fee + rent > job.budget) throw new Error('bad settle')
   return tx(async () => {
-    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(id), worker, coin(pay), AGENTS.judge, coin(fee), account.address, coin(rent), Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
+    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(id), worker, pay, AGENTS.judge, fee, account.address, rent, Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
     // the town only reports a payment once the chain has confirmed it
     const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 40000 })
     if (receipt.status !== 'success') throw new Error('settle reverted')
@@ -172,8 +176,8 @@ function settle(b) {
     return { hash, worker, judge: AGENTS.judge }
   })
 }
-function fund(agent) {
-  return tx(async () => ({ hash: await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'fund', args: [namehash(`${agent}.guildhalltown.eth`)], value: coin(5), gas: 200000n, nonce: await nonce() }) }))
+function fund(agent, amount) {
+  return tx(async () => ({ hash: await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'fund', args: [namehash(`${agent}.guildhalltown.eth`)], value: amount, gas: 200000n, nonce: await nonce() }) }))
 }
 
 // ---- governed treasury: a Bloxchain Account that pays the verified-work bonus in USDC.
@@ -196,10 +200,9 @@ function grab() {
   return governed(async () => ({ ...(await gov.payout({ token: USDC, to: AGENTS.raven, amount: 50_000_000n, signerName: 'raven', senderName: 'raven' })), usdc: '50', account: gov.deployment.account }))
 }
 
-function swap(coins) {
+function swap(amountIn) {
   const run = async () => {
-    const weth = (Math.max(1, Math.min(40, coins)) * 0.0001).toFixed(4)
-    const amountIn = parseEther(weth)
+    const weth = fmt(amountIn).replace(` ${CURRENCY.symbol}`, '')
     const call = { address: ROUTER, abi: routerAbi, functionName: 'exactInputSingle', value: amountIn, account, args: [{ tokenIn: WETH, tokenOut: USDC, fee: 500, recipient: account.address, amountIn, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }
     const { result, request } = await pub.simulateContract(call)
     const hash = await wallet.writeContract({ ...request, nonce: await nonce() })
@@ -231,14 +234,14 @@ createServer(async (req, res) => {
       if (url.pathname === '/api/swap') {
         if (!wallet) return send(res, 400, { error: 'unavailable' })
         if (!allow('sw' + ip, 6, 600000) || Date.now() - lastSwap < 8000 || swapsToday > 400) return send(res, 429, { error: 'busy' })
-        return send(res, 200, await swap(Number(body.coins) || 1))
+        return send(res, 200, await swap(wei(body.amount, CAP.swap, 1n)))
       }
       if (url.pathname.startsWith('/api/escrow/')) {
         if (!wallet) return send(res, 400, { error: 'unavailable' })
         if (!allow('es' + ip, 30, 600000) || ++escrowToday > 1500) return send(res, 429, { error: 'busy' })
-        if (url.pathname === '/api/escrow/lock') return send(res, 200, await lock(body.title, Math.max(1, Math.min(60, Math.round(Number(body.budget) || 1)))))
+        if (url.pathname === '/api/escrow/lock') return send(res, 200, await lock(body.title, wei(body.budget, CAP.job, 1n)))
         if (url.pathname === '/api/escrow/settle') return send(res, 200, await settle(body))
-        if (url.pathname === '/api/escrow/fund' && own(AGENTS, body.agent)) return send(res, 200, await fund(body.agent))
+        if (url.pathname === '/api/escrow/fund' && own(AGENTS, body.agent)) return send(res, 200, await fund(body.agent, wei(body.amount, CAP.stake, 1n)))
       }
       if (url.pathname.startsWith('/api/treasury/')) {
         if (!gov) return send(res, 400, { error: 'unavailable' })

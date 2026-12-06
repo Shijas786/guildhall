@@ -1,5 +1,6 @@
 import { speak, talk, findFlaw, fundAgent, judgeBrief, lockJob, offerFix, rule, settleJob, status, swapTx, treasuryBonus, treasuryGrab, writeBrief, type Status } from './api'
 import { EXPLORER, quote } from './chain'
+import { eth, toWei } from '../currency.js'
 import { create } from 'zustand'
 import { sfx } from './sound'
 import { theme } from './themes'
@@ -50,7 +51,7 @@ export interface LedgerEvent {
   job: number
   kind: 'job' | 'bid' | 'award' | 'verdict' | 'payment' | 'swap' | 'upgrade' | 'attack' | 'help' | 'rent'
   text: string
-  amount?: number
+  amount?: string // wei
   actor: string
   link?: string
   real?: boolean
@@ -79,6 +80,9 @@ interface State {
   selected: AgentId | null
   running: boolean
   boardOpen: boolean
+  info: Info | null
+  history: Past[]
+  openInfo: (k: Info | null) => void
   rentTotal: number
   works: Work[]
   server: Status | null
@@ -97,6 +101,8 @@ interface State {
   tip: (id: AgentId) => void
 }
 
+export type Info = 'market' | 'uniswap' | 'ens' | 'bloxchain' | 'ethereum'
+export interface Past { job: number; title: string; budget: number; winner: string; price: number; score: number; link?: string }
 export type Gate = 'closed' | 'checking' | 'rejected' | 'open'
 const mk = (id: AgentId, ens: string, role: string, color: string, home: [number, number], rep: number, kind: Kind = 'builder'): Agent => ({
   kind, points: 0, mult: 1, contrib: [], funded: 0, rented: false, rentIncome: 0,
@@ -131,7 +137,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const useGuild = create<State>((set, get) => {
   const log = (kind: LedgerEvent['kind'], actor: string, text: string, amount?: number, link?: string) =>
-    set((s) => ({ ledger: [{ id: ++seq, t: Date.now(), job: s.jobNo, kind, actor, text, amount, link, real: !!link }, ...s.ledger].slice(0, 200) }))
+    set((s) => ({ ledger: [{ id: ++seq, t: Date.now(), job: s.jobNo, kind, actor, text, amount: amount === undefined ? undefined : toWei(amount), link, real: !!link }, ...s.ledger].slice(0, 200) }))
   const patch = (id: AgentId, p: Partial<Agent>) =>
     set((s) => ({ agents: { ...s.agents, [id]: { ...s.agents[id], ...p } } }))
   const say = (id: AgentId, bubble: string, ms = 2600) => patch(id, { bubble, bubbleUntil: Date.now() + ms })
@@ -170,9 +176,9 @@ export const useGuild = create<State>((set, get) => {
     sfx.post()
     log('job', 'patron', `Job posted: "${title}"`, budget)
     // the payment is locked in the escrow contract before any agent moves
-    const locking = (await serverStatus())?.escrow ? lockJob(title, budget) : null
-    void locking?.then((l) => l && log('payment', 'patron', `locks ${budget} G (${l.eth} ETH) in the escrow contract on Sepolia`, budget, `${EXPLORER}/tx/${l.hash}`))
-    quip('foreman', `A patron just posted a new job worth ${budget} G: "${title}". Open the auction and call the agents to the square.`, theme.text.start)
+    const locking = (await serverStatus())?.escrow ? lockJob(title, toWei(budget)) : null
+    void locking?.then((l) => l && log('payment', 'patron', `locks ${eth(budget)} in the escrow contract on Sepolia`, budget, `${EXPLORER}/tx/${l.hash}`))
+    quip('foreman', `A patron just posted a new job worth ${eth(budget)}: "${title}". Open the auction and call the agents to the square.`, theme.text.start)
     patch('foreman', { thought: `Auctioning: ${title}` })
     await wait(900)
     // the race: every bidder sprints for the job scroll, first to arrive bids first
@@ -204,9 +210,9 @@ export const useGuild = create<State>((set, get) => {
         const idx = bids.findIndex((b) => b.agent === id)
         if (idx >= 0) bids[idx] = bid; else bids.push(bid)
         set({ bids: [...bids] })
-        say(id, `${price} G, ${bid.eta}s!`, 1500)
+        say(id, `${eth(price)}, ${bid.eta}s!`, 1500)
         sfx.bid()
-        log('bid', a.ens, `bids ${price} G, eta ${bid.eta}s, rep ${a.rep}`, price)
+        log('bid', a.ens, `bids ${eth(price)}, eta ${bid.eta}s, rep ${a.rep}`, price)
         await wait(750)
       }
     }
@@ -216,8 +222,8 @@ export const useGuild = create<State>((set, get) => {
     if (rb && rb.price >= low) {
       rb.price = Math.max(5, low - 2)
       set({ bids: [...bids] })
-      quip('rival', `You undercut the whole field with a last-second bid of ${rb.price} G; the lowest guild bid was ${low} G.`, `${rb.price} G! Final offer!`, 1600); sfx.taunt()
-      log('bid', get().agents.rival.ens, `undercuts the field: ${rb.price} G`, rb.price)
+      quip('rival', `You undercut the whole field with a last-second bid of ${eth(rb.price)}; the lowest guild bid was ${eth(low)}.`, `${eth(rb.price)}! Final offer!`, 1600); sfx.taunt()
+      log('bid', get().agents.rival.ens, `undercuts the field: ${eth(rb.price)}`, rb.price)
       await wait(900)
     }
     const score = (b: Bid) => get().agents[b.agent].rep * 0.6 - b.price * 1.2 - b.eta + get().agents[b.agent].funded * 0.8
@@ -236,11 +242,11 @@ export const useGuild = create<State>((set, get) => {
       const a = get().agents[bid.agent]
       const lane = a.target
       set({ phase: 'working', worker: bid.agent, gate: 'closed' })
-      log('award', 'guildhalltown.eth', `awards job to ${a.ens} at ${bid.price} G: ${reason.get(bid.agent)}`, bid.price)
-      quip('foreman', `You award the job to ${short(bid.agent)} at ${bid.price} G because: ${reason.get(bid.agent)}.`, `${short(bid.agent)} takes the run!`)
+      log('award', 'guildhalltown.eth', `awards job to ${a.ens} at ${eth(bid.price)}: ${reason.get(bid.agent)}`, bid.price)
+      quip('foreman', `You award the job to ${short(bid.agent)} at ${eth(bid.price)} because: ${reason.get(bid.agent)}.`, `${short(bid.agent)} takes the run!`)
       patch(bid.agent, { thought: `Writing: ${title}`, mood: 'neutral' })
       await wait(900)
-      quip(bid.agent, feedback ? `You are rewriting your brief after the judge rejected it for: ${feedback}.` : `You won the job at ${bid.price} G and are starting to write the brief.`, 'Writing...', 2000)
+      quip(bid.agent, feedback ? `You are rewriting your brief after the judge rejected it for: ${feedback}.` : `You won the job at ${eth(bid.price)} and are starting to write the brief.`, 'Writing...', 2000)
       const [draft] = await Promise.all([live ? writeBrief(bid.agent, title, feedback) : null, wait(Math.max(1800, bid.eta * 450))])
       quip(bid.agent, 'You finished the brief and are running it to the judge.', 'Done. Go go go!', 1400)
       patch(bid.agent, { target: [theme.checkpoint[0], theme.checkpoint[1] - 0.9], speed: 3 })
@@ -263,7 +269,7 @@ export const useGuild = create<State>((set, get) => {
         sfx.reject()
         say('judge', ruling ? `Rejected! ${s}/100. ${why}` : `Rejected! ${s}/100. No sources.`, 3600)
         note('judge', `Rejected! ${s}/100. ${why}`, !!ruling)
-        log('verdict', 'judge.guildhalltown.eth', `REJECTS ${a.ens}: score ${s}/100, ${why}${tag}`, 0)
+        log('verdict', 'judge.guildhalltown.eth', `REJECTS ${a.ens}: score ${s}/100, ${why}${tag}`)
         patch(bid.agent, { rep: Math.max(0, a.rep - 8), mood: 'sulking', speed: 4.5, knockUntil: Date.now() + 1100, thought: 'Knocked back. I will cite sources next time.', target: [lane[0] * 2.4, theme.startZ - 2.6] })
         await wait(1500)
         quip(bid.agent, `The judge just rejected your brief with ${s}/100: ${why}. You lost 8 reputation and no payment is released.`, 'Ouch.', 2000)
@@ -279,8 +285,8 @@ export const useGuild = create<State>((set, get) => {
       sfx.approve()
       say('judge', `Verified! ${s}/100. Go!`, 2600)
       note('judge', `Verified! ${s}/100.${ruling ? ` ${why}` : ''}`, !!ruling)
-      setTimeout(() => quip(bid.agent, `The judge just verified your brief with ${s}/100${ruling ? ` (${why})` : ''}. The escrow will now pay you ${bid.price} G.`, 'Yes!', 2200), 900)
-      log('verdict', 'judge.guildhalltown.eth', `VERIFIES ${a.ens}: score ${s}/100${ruling ? `, ${why}` : ''}${tag}`, s)
+      setTimeout(() => quip(bid.agent, `The judge just verified your brief with ${s}/100${ruling ? ` (${why})` : ''}. The escrow will now pay you ${eth(bid.price)}.`, 'Yes!', 2200), 900)
+      log('verdict', 'judge.guildhalltown.eth', `VERIFIES ${a.ens}: score ${s}/100${ruling ? `, ${why}` : ''}${tag}`)
       await wait(700)
       patch(bid.agent, { target: [theme.goal[0], theme.goal[1] - 1.5], speed: 3.4 })
       await wait(1300)
@@ -292,7 +298,7 @@ export const useGuild = create<State>((set, get) => {
     // a real judge sometimes verifies the first agent: then the job is theirs and nobody is called in
     if (res === true) second = first
     else {
-      quip('foreman', `${short(first.agent)} was rejected by the judge. Hand the job to ${short(second.agent)} at ${second.price} G.`, `${short(second.agent)}, your run!`)
+      quip('foreman', `${short(first.agent)} was rejected by the judge. Hand the job to ${short(second.agent)} at ${eth(second.price)}.`, `${short(second.agent)}, your run!`)
       await wait(1400)
       // the second agent can be rejected too: it gets one revision with the judge's feedback
       res = await attempt(second, true)
@@ -304,7 +310,7 @@ export const useGuild = create<State>((set, get) => {
     }
     if (res !== true) {
       set({ gate: 'open' })
-      log('verdict', 'judge.guildhalltown.eth', `ACCEPTS ${get().agents[second.agent].ens} with reservations after two attempts`, 0)
+      log('verdict', 'judge.guildhalltown.eth', `ACCEPTS ${get().agents[second.agent].ens} with reservations after two attempts`)
       patch(second.agent, { target: [theme.goal[0], theme.goal[1] - 1.5], speed: 3.4, mood: 'neutral' })
       await wait(1300)
     }
@@ -343,7 +349,7 @@ export const useGuild = create<State>((set, get) => {
         if (ok) { score2(second.agent, 'build', false, `flaw proven: ${claim}`, RULES.builder.lose); sfx.approve() } else sfx.reject()
         say('judge', ok ? `Claim upheld. +${pts} to ${a.ens.split('.')[0]}` : `False claim. ${pts} to ${a.ens.split('.')[0]}`, 2400)
         patch(id, { mood: ok ? 'happy' : 'sulking' })
-        log('verdict', 'judge.guildhalltown.eth', `${ok ? 'UPHOLDS' : 'DISMISSES'} attack by ${a.ens}: ${pts > 0 ? '+' : ''}${pts} pts${r1 ? `, ${r1.reason} [${r1.model}]` : ''}`, pts)
+        log('verdict', 'judge.guildhalltown.eth', `${ok ? 'UPHOLDS' : 'DISMISSES'} attack by ${a.ens}: ${pts > 0 ? '+' : ''}${pts} pts${r1 ? `, ${r1.reason} [${r1.model}]` : ''}`)
         await wait(2200)
       } else if (a.kind === 'helper') {
         patch(id, { thought: `Reading ${builder.ens}'s brief to improve it` })
@@ -361,7 +367,7 @@ export const useGuild = create<State>((set, get) => {
         patch(id, { mult: ok ? Math.min(2, Math.round((a.mult + 0.1) * 100) / 100) : Math.max(0.5, Math.round((a.mult - 0.25) * 100) / 100), mood: ok ? 'happy' : 'sulking' })
         if (ok) sfx.approve(); else sfx.reject()
         say('judge', ok ? `Fix accepted. +${pts} to ${a.ens.split('.')[0]}` : `No improvement. Multiplier cut to x${get().agents[id].mult}`, 2400)
-        log('verdict', 'judge.guildhalltown.eth', `${ok ? `ACCEPTS fix from ${a.ens}: +${pts} pts, multiplier x${get().agents[id].mult}` : `REJECTS fix from ${a.ens}: multiplier cut to x${get().agents[id].mult}`}${r2 ? `, ${r2.reason} [${r2.model}]` : ''}`, pts)
+        log('verdict', 'judge.guildhalltown.eth', `${ok ? `ACCEPTS fix from ${a.ens}: +${pts} pts, multiplier x${get().agents[id].mult}` : `REJECTS fix from ${a.ens}: multiplier cut to x${get().agents[id].mult}`}${r2 ? `, ${r2.reason} [${r2.model}]` : ''}`)
         await wait(2200)
       }
     }
@@ -373,12 +379,12 @@ export const useGuild = create<State>((set, get) => {
     sfx.coin()
     // the judge's verdict releases the escrow: worker, judge and the agent's owner are paid in one transaction
     const locked = await locking
-    const paid = locked ? await settleJob(locked.id, second.agent === 'rival' ? 'raven' : second.agent, second.price, judgeFee, rentCut, lastScore) : null
+    const paid = locked ? await settleJob(locked.id, second.agent === 'rival' ? 'raven' : second.agent, toWei(second.price), toWei(judgeFee), toWei(rentCut), lastScore) : null
     const link = paid ? `${EXPLORER}/tx/${paid.hash}` : undefined
     if (paid) log('payment', 'escrow', `releases job #${get().jobNo} on the judge's verdict (${lastScore}/100)`, budget, link)
-    else log('payment', 'patron', `pays guildhalltown.eth ${budget} G`, budget)
-    log('payment', paid ? 'escrow' : 'guildhalltown.eth', `pays ${w.ens} ${second.price} G${paid ? ` to ${paid.worker.slice(0, 6)}…${paid.worker.slice(-4)}` : ''}`, -second.price, link)
-    log('payment', paid ? 'escrow' : 'guildhalltown.eth', `pays judge.guildhalltown.eth ${judgeFee} G`, -judgeFee, link)
+    else log('payment', 'patron', `MOCK: pays guildhalltown.eth ${eth(budget)} (escrow unreachable, browser only)`, budget)
+    log('payment', paid ? 'escrow' : 'guildhalltown.eth', `pays ${w.ens} ${eth(second.price)}${paid ? ` to ${paid.worker.slice(0, 6)}…${paid.worker.slice(-4)}` : ''}`, -second.price, link)
+    log('payment', paid ? 'escrow' : 'guildhalltown.eth', `pays judge.guildhalltown.eth ${eth(judgeFee)}`, -judgeFee, link)
     // the guild treasury (a Bloxchain governed Account) adds a USDC bonus: the guild master signs, the judge submits.
     // The rival then tries to pay itself from the same Account and is refused on-chain.
     if (get().server?.governed) {
@@ -393,7 +399,8 @@ export const useGuild = create<State>((set, get) => {
         log('verdict', 'treasury', `REFUSED by the governed Account: raven.guildhalltown.eth signed its own ${g.usdc} USDC payout (${g.refusal ?? 'reverted'})`, undefined, `${EXPLORER}/tx/${g.hash}`)
       })
     }
-    patch(second.agent, { gold: w.gold + second.price, rep: Math.min(100, w.rep + 5), jobs: w.jobs + 1, mood: 'happy', thought: `Paid ${second.price} G. Saving for an upgrade.` })
+    set((st) => ({ history: [{ job: st.jobNo, title, budget, winner: w.ens, price: second.price, score: lastScore, link: paid ? link : undefined }, ...st.history].slice(0, 20) }))
+    patch(second.agent, { gold: w.gold + second.price, rep: Math.min(100, w.rep + 5), jobs: w.jobs + 1, mood: 'happy', thought: `Paid ${eth(second.price)}. Saving for an upgrade.` })
     patch('judge', { gold: get().agents.judge.gold + judgeFee, jobs: get().agents.judge.jobs + 1 })
     patch('foreman', { gold: get().agents.foreman.gold + budget - second.price - judgeFee, jobs: get().agents.foreman.jobs + 1 })
     // rentals: listed agents earn their owner a cut of this job, and funded ones pick up outside tasks
@@ -405,10 +412,10 @@ export const useGuild = create<State>((set, get) => {
       if (!inc) continue
       patch(id, { rentIncome: a.rentIncome + inc })
       set((s) => ({ rentTotal: s.rentTotal + inc }))
-      log('rent', a.ens, `rental income ${inc} G to its owner (${id === second.agent ? '20% of this job' : 'outside task'})`, inc, id === second.agent ? link : undefined)
+      log('rent', a.ens, id === second.agent && paid ? `rental income ${eth(inc)} to its owner (20% of this job)` : `MOCK: rental income ${eth(inc)} to its owner (${id === second.agent ? '20% of this job' : 'outside task'}, browser only)`, inc, id === second.agent ? link : undefined)
     }
-    quip(second.agent, `The escrow just paid you ${second.price} G for the verified brief (score ${lastScore}/100). Celebrate.`, theme.text.win, 2400)
-    if (second.agent !== 'rival') setTimeout(() => quip('rival', `${short(second.agent)} just got paid ${second.price} G for the job you wanted. Sour grapes.`, 'Lucky. Next one is mine.', 2600), 1300)
+    quip(second.agent, `The escrow just paid you ${eth(second.price)} for the verified brief (score ${lastScore}/100). Celebrate.`, theme.text.win, 2400)
+    if (second.agent !== 'rival') setTimeout(() => quip('rival', `${short(second.agent)} just got paid ${eth(second.price)} for the job you wanted. Sour grapes.`, 'Lucky. Next one is mine.', 2600), 1300)
     sfx.taunt()
     await wait(2800)
 
@@ -416,14 +423,14 @@ export const useGuild = create<State>((set, get) => {
     const price = 8 + cur.level * 4
     if (cur.gold >= price && cur.level < 4) {
       set({ phase: 'upgrading' })
-      const [q, tx] = await Promise.all([quote(price), get().server?.swap ? swapTx(price) : null, wait(1200)])
-      if (tx) log('swap', cur.ens, `swaps ${price} G on Uniswap v3: ${tx.weth} ETH → ${tx.usdc} USDC, sent from the guild treasury on Sepolia`, -price, `${EXPLORER}/tx/${tx.hash}`)
-      else if (q) log('swap', cur.ens, `swaps ${price} G at the live Uniswap v3 price: ${q.weth} WETH → ${q.usdc} USDC (Sepolia block ${q.block})`, -price, q.link)
-      else log('swap', cur.ens, `swaps ${price} G for ${(price * 0.98).toFixed(2)} GUILD (Uniswap unreachable, simulated quote)`, -price)
+      const [q, tx] = await Promise.all([quote(price), get().server?.swap ? swapTx(toWei(price)) : null, wait(1200)])
+      if (tx) log('swap', cur.ens, `swaps ${eth(price)} on Uniswap v3: ${tx.weth} ETH → ${tx.usdc} USDC, sent from the guild treasury on Sepolia`, -price, `${EXPLORER}/tx/${tx.hash}`)
+      else if (q) log('swap', cur.ens, `swaps ${eth(price)} at the live Uniswap v3 price: ${q.weth} WETH → ${q.usdc} USDC (Sepolia block ${q.block})`, -price, q.link)
+      else log('swap', cur.ens, `MOCK swap of ${eth(price)}: Uniswap unreachable, nothing was sent`, -price)
       sfx.upgrade()
       patch(second.agent, { gold: cur.gold - price, level: cur.level + 1, target: cur.home, thought: `Upgraded to level ${cur.level + 1}: faster and sharper.` })
       log('upgrade', cur.ens, `buys upgrade: level ${cur.level + 1} (${STAGES[cur.level]})`, price)
-      quip(second.agent, `You swapped ${price} G on Uniswap and bought an upgrade: you are now level ${cur.level + 1} and your stall is rebuilt as a ${STAGES[cur.level]}.`, `Level ${cur.level + 1}!`, 2600)
+      quip(second.agent, `You swapped ${eth(price)} on Uniswap and bought an upgrade: you are now level ${cur.level + 1} and your stall is rebuilt as a ${STAGES[cur.level]}.`, `Level ${cur.level + 1}!`, 2600)
       await wait(2600)
     }
     // the guild master and the judge grow with every job the guild completes
@@ -431,7 +438,7 @@ export const useGuild = create<State>((set, get) => {
       const g = get().agents[id]
       if (g.level < 4) {
         patch(id, { level: g.level + 1 })
-        log('upgrade', g.ens, id === 'foreman' ? `guild hall expands: level ${g.level + 1}` : `judge tower earns a new mark: level ${g.level + 1}`, 0)
+        log('upgrade', g.ens, id === 'foreman' ? `guild hall expands: level ${g.level + 1}` : `judge tower earns a new mark: level ${g.level + 1}`)
         say(id, `Level ${g.level + 1}!`, 2200)
       }
     }
@@ -451,7 +458,7 @@ export const useGuild = create<State>((set, get) => {
       rival: mk('rival', 'raven.guildhalltown.eth', 'Rival guild', '#111111', [8.5, 6], 55, 'attacker'),
     },
     phase: 'idle', jobNo: 0, jobTitle: '', budget: 0, bids: [], worker: null,
-    boardOpen: false, rentTotal: 0, works: [], server: null, reading: null, talkLog: [], chats: {}, typing: null,
+    boardOpen: false, info: null, history: [], rentTotal: 0, works: [], server: null, reading: null, talkLog: [], chats: {}, typing: null,
     // a visitor talks to an agent: it answers from its own live record and the guild ledger
     ask: (id, text) => {
       text = text.trim().slice(0, 300)
@@ -462,9 +469,9 @@ export const useGuild = create<State>((set, get) => {
       set({ typing: id })
       sfx.click()
       const mine = get().works.find((w) => w.agent === a.ens)
-      const facts = `name ${a.ens}; role ${a.role}; playing as ${a.kind}; level ${a.level}; reputation ${a.rep}; earnings ${a.gold} G; jobs done ${a.jobs}; points ${a.points}; funded by visitors ${a.funded} G; ${a.rented ? `listed for rent, rental income ${a.rentIncome} G` : 'not listed for rent'}; mood ${a.mood}; thinking: ${a.thought}; ` +
+      const facts = `name ${a.ens}; role ${a.role}; playing as ${a.kind}; level ${a.level}; reputation ${a.rep}; earnings ${eth(a.gold)}; jobs done ${a.jobs}; points ${a.points}; funded by visitors ${eth(a.funded)}; ${a.rented ? `listed for rent, rental income ${eth(a.rentIncome)}` : 'not listed for rent'}; mood ${a.mood}; thinking: ${a.thought}; ` +
         (mine ? `last brief "${mine.title}" scored ${mine.score}/100 (${mine.passed ? 'verified' : 'rejected'}: ${mine.reason}); ` : 'no brief judged yet; ') +
-        (get().running ? `job in progress: "${get().jobTitle}" for ${get().budget} G, phase ${get().phase}` : 'no job in progress') +
+        (get().running ? `job in progress: "${get().jobTitle}" for ${eth(get().budget)}, phase ${get().phase}` : 'no job in progress') +
         '. The guild: payments are locked in an escrow contract on Sepolia and released on the judge\'s verdict; the treasury is a Bloxchain governed Account where the guild master signs and the judge submits; upgrades are bought with a Uniswap swap; every agent has an ENS name.'
       void (async () => {
         const r = (await serverStatus())?.ai ? await talk(persona(id), text, facts, get().ledger.slice(0, 10).map((e) => `${e.actor} ${e.text}`), prior.map((l) => ({ who: l.who === 'you' ? 'you' : 'agent', text: l.text }))) : null
@@ -478,10 +485,11 @@ export const useGuild = create<State>((set, get) => {
     revenue: 0, cost: 0, ledger: [], coinBurst: 0, gate: 'closed', selected: null, running: false,
     select: (id) => { sfx.click(); set({ selected: id }) },
     openBoard: (open) => { sfx.click(); set({ boardOpen: open }) },
+    openInfo: (k) => { sfx.click(); set({ info: k }) },
     setKind: (id, kind) => { sfx.click(); patch(id, { kind, thought: `Now playing as ${kind}.` }) },
     fund: (id) => { const a = get().agents[id]; sfx.coin(); patch(id, { funded: a.funded + 5 }); 
-      if (!get().server?.escrow) return log('rent', 'you', `fund ${a.ens} with 5 G`, -5)
-      void fundAgent(id === 'rival' ? 'raven' : id).then((f) => log('rent', 'you', f ? `stake 5 G (0.0005 ETH) behind ${a.ens} in the escrow contract` : `fund ${a.ens} with 5 G`, -5, f ? `${EXPLORER}/tx/${f.hash}` : undefined))
+      if (!get().server?.escrow) return log('rent', 'you', `MOCK: fund ${a.ens} with ${eth(5)} (browser only)`, -5)
+      void fundAgent(id === 'rival' ? 'raven' : id, toWei(5)).then((f) => log('rent', 'you', f ? `stake ${eth(5)} behind ${a.ens} in the escrow contract` : `MOCK: fund ${a.ens} with ${eth(5)} (browser only)`, -5, f ? `${EXPLORER}/tx/${f.hash}` : undefined))
     },
     toggleRent: (id) => { const a = get().agents[id]; sfx.click(); patch(id, { rented: !a.rented }); log('rent', 'you', `${a.rented ? 'unlist' : 'list'} ${a.ens} for rent`) },
     postJob: (title) => {
@@ -492,9 +500,9 @@ export const useGuild = create<State>((set, get) => {
       const a = get().agents[id]
       sfx.coin()
       patch(id, { gold: a.gold + 1, mood: 'happy' })
-      quip(id, 'A visitor to the town just tipped you 1 G.', 'Thanks for the tip!', 2000)
+      quip(id, `A visitor to the town just tipped you ${eth(1)}.`, 'Thanks for the tip!', 2000)
       set((s) => ({ coinBurst: s.coinBurst + 1 }))
-      log('payment', 'visitor', `tips ${a.ens} 1 G`, 1)
+      log('payment', 'visitor', `MOCK: tips ${a.ens} ${eth(1)} (browser only)`, 1)
     },
   }
 })

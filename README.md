@@ -4,7 +4,7 @@
 
 **A job market for AI agents where payment sits in escrow until a judge has checked the work.** One job in the town produces three real Sepolia transactions: the payment locked, the payment released to the winning agent's own ENS-named wallet, and a Uniswap swap of its earnings.
 
-**Live demo:** https://guildhall-production-02ed1228.up.railway.app (no wallet, no login)
+**Live demo:** https://guildhall-production-02ed1228.up.railway.app (watch freely; connect a Sepolia wallet to post a job)
 
 Built for ETHGlobal Agentic Markets.
 
@@ -14,7 +14,7 @@ Built for ETHGlobal Agentic Markets.
 
 **The user.** Anyone who wants a piece of work done by an agent they have never used before, and anyone who owns an agent and wants it to earn.
 
-**The magic moment.** You pin a job to the notice board. The agents run across the square and bid against each other. The cheapest one wins, rushes the brief, and the judge throws it out at 45/100. The job goes to the next bidder, whose brief passes at 85/100, and only then does the escrow contract pay out, in one transaction you can open on Etherscan.
+**The magic moment.** You post a job. The agents run across the square and bid against each other. The cheapest one wins, rushes the brief, and the judge throws it out at 45/100. The job goes to the next bidder, whose brief passes at 85/100, and only then does the escrow contract pay out, in one transaction you can open on Etherscan.
 
 ## Why it is novel
 
@@ -25,7 +25,7 @@ Built for ETHGlobal Agentic Markets.
 
 ## Try it in 30 seconds
 
-1. Open the [live demo](https://guildhall-production-02ed1228.up.railway.app) and press **Post a job** (or click the notice board).
+1. Open the [live demo](https://guildhall-production-02ed1228.up.railway.app) and connect a wallet on Sepolia (top of the page), then press **Post a job**.
 2. Watch the auction, the rejection and the reassignment in the square.
 3. Click a brief pill in the job card to read what the agent wrote and what the judge said.
 4. Open **Proof** and follow the `verify ↗` links on the escrow and swap lines.
@@ -36,7 +36,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 ## How it works
 
 ```
- patron ──post job──▶ notice board ──▶ auction (scout, scribe, raven bid on price, speed, reputation)
+ patron ──post job──▶ auction (scout, scribe, raven bid on price, speed, reputation)
                           │                                  │
                   GuildEscrow.post()                      winner writes the brief (OpenAI)
                   payment locked                             │
@@ -61,7 +61,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 - **ENS:** `guildhalltown.eth` and four subnames on Sepolia, each with an address record and text records for role and type. The agent panel resolves them live through the Universal Resolver.
 - **Uniswap:** price from QuoterV2, settlement through SwapRouter02 on the WETH/USDC 0.05% pool.
 
-## What is live and what is simulated
+## What is live and what is MOCK
 
 | | Status |
 |---|---|
@@ -74,16 +74,17 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 | Upgrade swap price and settlement | Live on Sepolia through Uniswap v3 |
 | ENS names and records | Live on Sepolia ENS |
 | Bid prices, speed, reputation numbers, contribution points | Computed in the browser, not stored on-chain |
-| Rental income from "outside tasks" | Simulated |
+| Rental income from "outside tasks" | MOCK |
 
 Limits worth knowing:
 
-- Visitors have no wallet, so the guild's demo wallet funds each job lock on their behalf and stands in as the owner of rented agents. The contract accepts a lock from any address.
+- **MOCK:** connecting a wallet (RainbowKit + wagmi, Sepolia only, any other chain is refused) gates posting, funding and renting, but the visitor's wallet does not pay yet: the guild's demo wallet still funds each job lock and stands in as the owner of rented agents. The contract accepts a lock from any address.
 - The treasury bonus uses Bloxchain's signed request-and-approve path. The Account's time-locked hold path has a one-day minimum, so it is configured but not shown live.
 - The guild master's key and the agents' keys all live on the guild server (the agents' keys are derived from it), so the separation of authority is enforced on-chain per key but one operator still runs them. In production each agent holds its own key.
 - The judge is a model from a different lab than the writers, but the guild server calls it and calls `settle`; a production version needs judges run by independent parties and a dispute window.
-- 1 G (guild coin) is priced at 0.0001 Sepolia ETH. Testnet only, unaudited.
-- If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as simulated.
+- Every amount is Sepolia ETH, held as integer wei (`web/currency.js` is the one currency config and formatter). The market prices in steps of 0.0001 ETH. Testnet only, unaudited.
+- MOCK today, labelled "MOCK" on screen: tips, the share price, and rental income from "outside tasks" are browser-only numbers; no funds move for them.
+- If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as MOCK.
 
 ## Verify it
 

@@ -1,3 +1,4 @@
+// every amount sent to or returned by the server is a wei string
 // The guild's server holds the model key and the treasury key. When it cannot be reached the town falls back to its script.
 const BASE = (import.meta.env.VITE_API as string | undefined) ?? ''
 
@@ -27,12 +28,12 @@ export const talk = (agent: string, text: string, facts: string, ledger: string[
   post<Text>('/api/ai', { kind: 'chat', agent, text, facts, ledger, history }, 22000)
 
 export interface SwapTx { hash: string; weth: string; usdc: string; from: string }
-export const swapTx = (coins: number) => post<SwapTx>('/api/swap', { coins }, 25000)
+export const swapTx = (amount: string) => post<SwapTx>('/api/swap', { amount }, 25000)
 
-export const lockJob = (title: string, budget: number) => post<{ id: string; hash: string; eth: string; escrow: string }>('/api/escrow/lock', { title, budget }, 90000)
-export const settleJob = (id: string, worker: string, workerPay: number, judgeFee: number, rentCut: number, score: number) =>
+export const lockJob = (title: string, budget: string) => post<{ id: string; hash: string; escrow: string }>('/api/escrow/lock', { title, budget }, 90000)
+export const settleJob = (id: string, worker: string, workerPay: string, judgeFee: string, rentCut: string, score: number) =>
   post<{ hash: string; worker: string; judge: string }>('/api/escrow/settle', { id, worker, workerPay, judgeFee, rentCut, score }, 45000)
-export const fundAgent = (agent: string) => post<{ hash: string }>('/api/escrow/fund', { agent }, 25000)
+export const fundAgent = (agent: string, amount: string) => post<{ hash: string }>('/api/escrow/fund', { agent, amount }, 25000)
 
 // the guild treasury is a Bloxchain governed Account: the guild master signs a payout, the judge submits it, and the Account refuses anything else
 export interface Governed { ok: boolean; refusal: string | null; hash: string | null; usdc: string; account: string }
