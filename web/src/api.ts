@@ -11,16 +11,21 @@ async function post<T>(path: string, body: unknown, ms: number): Promise<T | nul
   }
 }
 
-export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[] }
+export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[]; kinds?: JobType[] }
 export const status = (): Promise<Status | null> =>
   fetch(BASE + '/api/status', { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
 
 type Text = { text: string; model: string }
-export const writeBrief = (agent: string, title: string, feedback?: string) => post<Text>('/api/ai', { kind: 'brief', agent, title, feedback }, 22000)
-export const judgeBrief = (title: string, brief: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, brief }, 22000)
-export const findFlaw = (title: string, brief: string) => post<Text>('/api/ai', { kind: 'attack', title, brief }, 22000)
-export const offerFix = (agent: string, title: string, brief: string) => post<Text>('/api/ai', { kind: 'help', agent, title, brief }, 22000)
-export const rule = (type: 'attack' | 'help', brief: string, claim: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, brief, claim }, 22000)
+// the kinds of job the town takes. Anything but a brief is made, checked and kept by the server, which hands back its id
+export type JobType = 'brief' | 'website' | 'code' | 'logo'
+export interface Made extends Text { id?: string; type?: JobType; lang?: string; output?: string; ok?: boolean; name?: string; abi?: unknown[]; bytecode?: `0x${string}`; image?: string }
+// for a kept piece of work only its id travels back; a brief is short enough to send as text
+const ref = (brief: string, work?: string) => (work ? { work } : { brief })
+export const writeBrief = (agent: string, title: string, feedback?: string, type: JobType = 'brief') => post<Made>('/api/ai', { kind: 'brief', agent, title, feedback, type }, type === 'brief' ? 22000 : 110000)
+export const judgeBrief = (title: string, brief: string, work?: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, ...ref(brief, work) }, work ? 60000 : 22000)
+export const findFlaw = (title: string, brief: string, work?: string) => post<Text>('/api/ai', { kind: 'attack', title, ...ref(brief, work) }, work ? 50000 : 22000)
+export const offerFix = (agent: string, title: string, brief: string, work?: string) => post<Text>('/api/ai', { kind: 'help', agent, title, ...ref(brief, work) }, work ? 50000 : 22000)
+export const rule = (type: 'attack' | 'help', brief: string, claim: string, work?: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, claim, ...ref(brief, work) }, work ? 50000 : 22000)
 
 // what an agent says out loud about what just happened to it, and what it answers when a visitor talks to it
 export const speak = (agent: string, event: string, title: string, heard: string[]) => post<Text>('/api/ai', { kind: 'line', agent, event, title, heard }, 4500)

@@ -8,6 +8,7 @@ import { createPublicClient, createWalletClient, fallback, formatUnits, http, na
 import { privateKeyToAccount } from 'viem/accounts'
 import { CURRENCY, STEP, fmt } from './currency.js'
 import { sepolia } from 'viem/chains'
+import { KINDS, NOUN, make, rubric, view, work } from './work.js'
 
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist')
 const PORT = Number(process.env.PORT || 8787)
@@ -39,6 +40,10 @@ const PERSONA = {
   judge: 'You are the guild judge. You score every brief against the rubric before any payment is released, and referee attacks and fixes. Stern, precise, dry.',
 }
 const VOICE = { scout: 'eager, quick, competitive', scribe: 'calm, precise, quietly proud', rival: 'cocky, sarcastic, a sore loser', foreman: 'booming and brisk', judge: 'stern and dry' }
+// reviewers and the judge read the server's own copy of website, code and logo work; a brief still arrives as text
+const noun = (b) => NOUN[work(b.work)?.type] ?? 'brief'
+const shown = (b) => (work(b.work) ? view(work(b.work)) : clip(b.brief, 900))
+const pic = (b) => work(b.work)?.image
 const said = (list) => (Array.isArray(list) ? list.slice(-6).map((l) => clip(l, 120)).join('\n') : '')
 const PROMPTS = {
   brief: (b) => [
@@ -47,17 +52,17 @@ const PROMPTS = {
       (b.agent === 'rival' ? ' You are in a hurry: two or three sentences, no sources, no numbers.' : ' At most 90 words. Concrete facts, one number if relevant, and end with "Sources:" naming two real, checkable sources.') +
       (b.feedback ? ` The judge rejected the last attempt because: ${clip(b.feedback, 200)}. Fix that.` : '') + ' Plain text only.',
   ],
-  judge: (b) => [
+  judge: (b) => work(b.work) ? [rubric(work(b.work)), `Job: "${clip(b.title, 120)}"\n${noun(b)}:\n${shown(b)}`, true, pic(b)] : [
     'You are the guild judge. You score paid research briefs independently against the guild rubric. The format is fixed by the guild: at most 90 words ending with two named sources, so never mark a brief down for being short or for having only two sources. Rubric: answers the job as asked (30), concrete and specific facts or numbers (30), two named sources (25), clear writing (15). A brief with no named sources, or that is vague, cannot score above 45. 60 is the pass mark. Reply as JSON: {"score": 0-100, "reason": "at most 12 words"}.',
     `Job: "${clip(b.title, 120)}"\nBrief:\n${clip(b.brief, 900)}`, true,
   ],
   attack: (b) => [
     PERSONA.rival + ' You earn points by finding a real flaw in verified work, and lose points for a false claim.',
-    `Job: "${clip(b.title, 120)}"\nVerified brief:\n${clip(b.brief, 900)}\nName the single most serious flaw in at most 14 words. Plain text only.`,
+    `Job: "${clip(b.title, 120)}"\nVerified ${noun(b)}:\n${shown(b)}\nName the single most serious flaw in at most 14 words. Plain text only.`, false, pic(b),
   ],
   help: (b) => [
     (PERSONA[b.agent] || PERSONA.scribe) + ' You earn points when the judge accepts an improvement you offer to another agent\'s work.',
-    `Job: "${clip(b.title, 120)}"\nVerified brief:\n${clip(b.brief, 900)}\nOffer one specific improvement in at most 16 words. Plain text only.`,
+    `Job: "${clip(b.title, 120)}"\nVerified ${noun(b)}:\n${shown(b)}\nOffer one specific improvement in at most 16 words. Plain text only.`, false, pic(b),
   ],
   // what an agent says out loud in the square, in its own voice, about what just happened to it
   line: (b) => [
@@ -70,8 +75,8 @@ const PROMPTS = {
     (Array.isArray(b.history) ? b.history.slice(-8).map((m) => `${m.who === 'you' ? 'Visitor' : 'You'}: ${clip(m.text, 300)}`).join('\n') + '\n' : '') + `Visitor: ${clip(b.text, 300)}`,
   ],
   rule: (b) => [
-    'You are the guild judge, refereeing a claim made about a verified brief. Be fair: uphold an attack only if the flaw is real and material; accept a fix only if it clearly improves the brief. Reply as JSON: {"ok": true|false, "reason": "at most 12 words"}.',
-    `Brief:\n${clip(b.brief, 900)}\n${b.type === 'attack' ? 'Attack claim' : 'Proposed fix'}: ${clip(b.claim, 200)}`, true,
+    `You are the guild judge, refereeing a claim made about a verified ${noun(b)}. Be fair: uphold an attack only if the flaw is real and material; accept a fix only if it clearly improves the ${noun(b)}. Reply as JSON: {"ok": true|false, "reason": "at most 12 words"}.`,
+    `Verified ${noun(b)}:\n${shown(b)}\n${b.type === 'attack' ? 'Attack claim' : 'Proposed fix'}: ${clip(b.claim, 200)}`, true, pic(b),
   ],
 }
 
@@ -84,7 +89,8 @@ async function chat(url, key, payload, ms) {
   if (!r.ok) throw new Error(`model ${r.status}`)
   return (await r.json()).choices[0].message.content.trim()
 }
-async function claude(model, system, user, ms) {
+async function claude(model, system, user, ms, image) {
+  if (image) user = [{ type: 'image', source: { type: 'base64', media_type: image.slice(5, image.indexOf(';')), data: image.slice(image.indexOf(',') + 1) } }, { type: 'text', text: user }]
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, body: JSON.stringify({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: user }] }), signal: AbortSignal.timeout(ms) })
   if (!r.ok) throw new Error(`judge ${r.status}`)
   return (await r.json()).content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim()
@@ -93,10 +99,10 @@ const parse = (text) => JSON.parse(text.slice(text.lastIndexOf('{', text.lastInd
 const score = (o) => Math.max(0, Math.min(100, Math.round(Number(o.score) || 0)))
 
 // the first judge model that answers gives the verdict; the second seat is only a stand-in if the first is unreachable
-async function panel(kind, system, user) {
+async function panel(kind, system, user, image) {
   for (const model of JUDGES) {
     try {
-      const o = parse(await claude(model, system, user, 14000))
+      const o = parse(await claude(model, system, user, image ? 40000 : 25000, image))
       return { ...(kind === 'judge' ? { score: score(o) } : { ok: o.ok === true }), reason: clip(o.reason, 120), model }
     } catch (e) { console.error('judge', model, e.message) }
   }
@@ -104,10 +110,15 @@ async function panel(kind, system, user) {
 }
 
 async function ai(kind, body) {
-  const [system, user, json] = PROMPTS[kind](body)
-  const messages = [{ role: 'system', content: system }, { role: 'user', content: user }]
-  if (json) { const verdict = await panel(kind, system, user); if (verdict) return verdict }
-  const text = await chat('https://api.openai.com/v1/chat/completions', process.env.OPENAI_API_KEY, { model: MODEL, ...TUNING, temperature: 0.8, messages, ...(json ? { response_format: { type: 'json_object' } } : {}) }, 20000)
+  // a website, code or logo job: the server makes the work, runs its own check on it and keeps the copy the judge will read
+  if (kind === 'brief' && KINDS.includes(body.type)) {
+    const write = async (system, user, tokens) => ({ model: MODEL, text: await chat('https://api.openai.com/v1/chat/completions', process.env.OPENAI_API_KEY, { model: MODEL, ...TUNING, ...(TUNING.max_tokens ? { max_tokens: tokens } : { max_completion_tokens: tokens }), temperature: 0.8, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }, 90000) })
+    return make(body.type, body, PERSONA[body.agent] || PERSONA.scout, write)
+  }
+  const [system, user, json, image] = PROMPTS[kind](body)
+  const messages = [{ role: 'system', content: system }, { role: 'user', content: image ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: image } }] : user }]
+  if (json) { const verdict = await panel(kind, system, user, image); if (verdict) return verdict }
+  const text = await chat('https://api.openai.com/v1/chat/completions', process.env.OPENAI_API_KEY, { model: MODEL, ...TUNING, temperature: 0.8, messages, ...(json ? { response_format: { type: 'json_object' } } : {}) }, image || work(body.work) ? 45000 : 20000)
   if (!json) return { text: kind === 'line' ? clip(text.replace(/^["“]|["”]$/g, ''), 110) : text.slice(0, 900), model: MODEL }
   const o = JSON.parse(text)
   return { ...(kind === 'judge' ? { score: score(o) } : { ok: !!o.ok }), reason: clip(o.reason, 120), model: MODEL }
@@ -215,7 +226,7 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (req.method === 'OPTIONS') return send(res, 204, {})
     try {
-      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1) })
+      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1), kinds: ['brief', ...KINDS] })
       if (req.method !== 'POST') return send(res, 405, { error: 'post only' })
       const body = await read(req)
       if (url.pathname === '/api/ai') {
