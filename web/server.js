@@ -88,8 +88,13 @@ async function claude(model, system, user, ms) {
   if (!r.ok) throw new Error(`judge ${r.status}`)
   return (await r.json()).content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim()
 }
-const parse = (text) => JSON.parse(text.slice(text.lastIndexOf('{', text.lastIndexOf('}')), text.lastIndexOf('}') + 1))
+const parse = (text) => {
+  const start = text.indexOf('{'), end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) throw new Error('judge returned no json')
+  return JSON.parse(text.slice(start, end + 1))
+}
 const score = (o) => Math.max(0, Math.min(100, Math.round(Number(o.score) || 0)))
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
 
 // the first judge model that answers gives the verdict; the second seat is only a stand-in if the first is unreachable
 async function panel(kind, system, user) {
@@ -147,21 +152,23 @@ function lock(title, budget) {
   return tx(async () => {
     const id = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))
     const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'post', args: [id, clip(title, 120)], value: coin(budget), gas: 300000n, nonce: await nonce() })
+    const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 75000 })
+    if (receipt.status !== 'success') throw new Error('lock reverted')
     open.set(String(id), { budget, at: Date.now() })
     for (const [k, v] of open) if (Date.now() - v.at > 3600000) open.delete(k)
     return { id: String(id), hash, eth: (budget * 0.0001).toFixed(4), escrow: ESCROW }
   })
 }
 function settle(b) {
-  const job = open.get(String(b.id)), worker = AGENTS[b.worker]
+  const id = String(b.id), job = open.get(id), worker = own(AGENTS, b.worker) ? AGENTS[b.worker] : null
   const pay = Math.round(Number(b.workerPay)), fee = Math.round(Number(b.judgeFee)), rent = Math.round(Number(b.rentCut) || 0)
   if (!job || !worker || !(pay >= 0 && fee >= 0 && rent >= 0) || pay + fee + rent > job.budget) throw new Error('bad settle')
-  open.delete(String(b.id))
   return tx(async () => {
-    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(b.id), worker, coin(pay), AGENTS.judge, coin(fee), account.address, coin(rent), Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
+    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(id), worker, coin(pay), AGENTS.judge, coin(fee), account.address, coin(rent), Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
     // the town only reports a payment once the chain has confirmed it
     const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 40000 })
     if (receipt.status !== 'success') throw new Error('settle reverted')
+    open.delete(id)
     return { hash, worker, judge: AGENTS.judge }
   })
 }
@@ -203,7 +210,8 @@ function swap(coins) {
 }
 
 // ---- http
-const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type' }); res.end(JSON.stringify(obj)) }
+const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY' }
+const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', ...SECURITY }); res.end(JSON.stringify(obj)) }
 const read = (req) => new Promise((ok, no) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 8000) { no(new Error('too large')); req.destroy() } }); req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { no(e) } }); req.on('error', no) })
 
 createServer(async (req, res) => {
@@ -216,7 +224,7 @@ createServer(async (req, res) => {
       if (req.method !== 'POST') return send(res, 405, { error: 'post only' })
       const body = await read(req)
       if (url.pathname === '/api/ai') {
-        if (!process.env.OPENAI_API_KEY || !PROMPTS[body.kind]) return send(res, 400, { error: 'unavailable' })
+        if (!process.env.OPENAI_API_KEY || typeof body.kind !== 'string' || !own(PROMPTS, body.kind)) return send(res, 400, { error: 'unavailable' })
         if (!allow('ai' + ip, 240, 600000) || ++aiToday > 20000) return send(res, 429, { error: 'busy' })
         return send(res, 200, await ai(body.kind, body))
       }
@@ -230,12 +238,12 @@ createServer(async (req, res) => {
         if (!allow('es' + ip, 30, 600000) || ++escrowToday > 1500) return send(res, 429, { error: 'busy' })
         if (url.pathname === '/api/escrow/lock') return send(res, 200, await lock(body.title, Math.max(1, Math.min(60, Math.round(Number(body.budget) || 1)))))
         if (url.pathname === '/api/escrow/settle') return send(res, 200, await settle(body))
-        if (url.pathname === '/api/escrow/fund' && AGENTS[body.agent]) return send(res, 200, await fund(body.agent))
+        if (url.pathname === '/api/escrow/fund' && own(AGENTS, body.agent)) return send(res, 200, await fund(body.agent))
       }
       if (url.pathname.startsWith('/api/treasury/')) {
         if (!gov) return send(res, 400, { error: 'unavailable' })
         if (!allow('gv' + ip, 20, 600000) || ++govToday > 800) return send(res, 429, { error: 'busy' })
-        if (url.pathname === '/api/treasury/bonus' && AGENTS[body.agent] && body.agent !== 'judge') return send(res, 200, await bonus(body.agent))
+        if (url.pathname === '/api/treasury/bonus' && own(AGENTS, body.agent) && body.agent !== 'judge') return send(res, 200, await bonus(body.agent))
         if (url.pathname === '/api/treasury/grab') return send(res, 200, await grab())
       }
       return send(res, 404, { error: 'not found' })
@@ -248,10 +256,10 @@ createServer(async (req, res) => {
   const file = join(DIST, path === '/' || path === '\\' ? 'index.html' : path)
   try {
     const buf = await readFile(file)
-    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': file.includes('assets') ? 'public, max-age=31536000, immutable' : 'no-cache' })
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': file.includes('assets') ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY })
     res.end(buf)
   } catch {
-    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache' })
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache', ...SECURITY })
     res.end(await readFile(join(DIST, 'index.html')))
   }
 }).listen(PORT, () => console.log(`guildhall on :${PORT}`))

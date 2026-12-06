@@ -29,7 +29,7 @@ export const talk = (agent: string, text: string, facts: string, ledger: string[
 export interface SwapTx { hash: string; weth: string; usdc: string; from: string }
 export const swapTx = (coins: number) => post<SwapTx>('/api/swap', { coins }, 25000)
 
-export const lockJob = (title: string, budget: number) => post<{ id: string; hash: string; eth: string; escrow: string }>('/api/escrow/lock', { title, budget }, 25000)
+export const lockJob = (title: string, budget: number) => post<{ id: string; hash: string; eth: string; escrow: string }>('/api/escrow/lock', { title, budget }, 90000)
 export const settleJob = (id: string, worker: string, workerPay: number, judgeFee: number, rentCut: number, score: number) =>
   post<{ hash: string; worker: string; judge: string }>('/api/escrow/settle', { id, worker, workerPay, judgeFee, rentCut, score }, 45000)
 export const fundAgent = (agent: string) => post<{ hash: string }>('/api/escrow/fund', { agent }, 25000)

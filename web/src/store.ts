@@ -368,11 +368,11 @@ export const useGuild = create<State>((set, get) => {
 
     const w = get().agents[second.agent]
     const judgeFee = 2
-    set((s) => ({ phase: 'paid', revenue: s.revenue + budget, cost: s.cost + second.price + judgeFee, coinBurst: s.coinBurst + 1 }))
+    const rentCut = w.rented ? Math.min(Math.round(second.price * 0.2), budget - second.price - judgeFee) : 0
+    set((s) => ({ phase: 'paid', revenue: s.revenue + budget, cost: s.cost + second.price + judgeFee + rentCut, coinBurst: s.coinBurst + 1 }))
     sfx.coin()
     // the judge's verdict releases the escrow: worker, judge and the agent's owner are paid in one transaction
     const locked = await locking
-    const rentCut = w.rented ? Math.min(Math.round(second.price * 0.2), budget - second.price - judgeFee) : 0
     const paid = locked ? await settleJob(locked.id, second.agent === 'rival' ? 'raven' : second.agent, second.price, judgeFee, rentCut, lastScore) : null
     const link = paid ? `${EXPLORER}/tx/${paid.hash}` : undefined
     if (paid) log('payment', 'escrow', `releases job #${get().jobNo} on the judge's verdict (${lastScore}/100)`, budget, link)
