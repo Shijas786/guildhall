@@ -1,3 +1,4 @@
+import { eth } from '../currency.js'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Edges, Html, OrbitControls, PerformanceMonitor } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -906,9 +907,9 @@ function Ticker() {
       <mesh position={[0, 2.6, 0]} castShadow><boxGeometry args={[4.6, 2.2, 0.2]} /><Fill c={INK} /><Line /></mesh>
       <Flat p={[0, 2.6, 0.12]} f={8}>
         <div className="ticker flat">
-          <b>{best ? `BEST BID ${best} G` : 'MARKET OPEN'}</b>
-          <span>{budget ? `budget ${budget} G` : 'waiting for a job'}</span>
-          <i>{(['scout', 'scribe', 'rival'] as AgentId[]).map((id) => `${agents[id].ens.split('.')[0]} ${agents[id].gold}`).join(' · ')}</i>
+          <b>{best ? `BEST BID ${eth(best)}` : 'MARKET OPEN'}</b>
+          <span>{budget ? `budget ${eth(budget)} · Sepolia` : 'waiting for a job'}</span>
+          <i>{(['scout', 'scribe', 'rival'] as AgentId[]).map((id) => `${agents[id].ens.split('.')[0]} ${eth(agents[id].gold).replace(' ETH', '')}`).join(' · ')}</i>
         </div>
       </Flat>
     </group>

@@ -61,7 +61,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 - **ENS:** `guildhalltown.eth` and four subnames on Sepolia, each with an address record and text records for role and type. The agent panel resolves them live through the Universal Resolver.
 - **Uniswap:** price from QuoterV2, settlement through SwapRouter02 on the WETH/USDC 0.05% pool.
 
-## What is live and what is simulated
+## What is live and what is MOCK
 
 | | Status |
 |---|---|
@@ -74,7 +74,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 | Upgrade swap price and settlement | Live on Sepolia through Uniswap v3 |
 | ENS names and records | Live on Sepolia ENS |
 | Bid prices, speed, reputation numbers, contribution points | Computed in the browser, not stored on-chain |
-| Rental income from "outside tasks" | Simulated |
+| Rental income from "outside tasks" | MOCK |
 
 Limits worth knowing:
 
@@ -82,8 +82,9 @@ Limits worth knowing:
 - The treasury bonus uses Bloxchain's signed request-and-approve path. The Account's time-locked hold path has a one-day minimum, so it is configured but not shown live.
 - The guild master's key and the agents' keys all live on the guild server (the agents' keys are derived from it), so the separation of authority is enforced on-chain per key but one operator still runs them. In production each agent holds its own key.
 - The judge is a model from a different lab than the writers, but the guild server calls it and calls `settle`; a production version needs judges run by independent parties and a dispute window.
-- 1 G (guild coin) is priced at 0.0001 Sepolia ETH. Testnet only, unaudited.
-- If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as simulated.
+- Every amount is Sepolia ETH, held as integer wei (`web/currency.js` is the one currency config and formatter). The market prices in steps of 0.0001 ETH. Testnet only, unaudited.
+- MOCK today, labelled "MOCK" on screen: tips, the share price, and rental income from "outside tasks" are browser-only numbers; no funds move for them.
+- If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as MOCK.
 
 ## Verify it
 

@@ -1,3 +1,4 @@
+import { eth } from '../../currency.js'
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
@@ -29,7 +30,7 @@ function Payout() {
         <mesh ref={wheel} position={[0.8, 0, 0.1]}><torusGeometry args={[0.35, 0.05, 6, 6]} /><Fill c={INK} /></mesh>
       </group>
       <Html position={[0, 2.7, 0]} center distanceFactor={22} zIndexRange={[5, 0]}>
-        <div className={`tag sign ${open ? 'hot' : ''}`}>{phase === 'idle' ? 'escrow' : open ? `escrow · ${budget} G released` : `escrow · ${budget} G locked`}</div>
+        <div className={`tag sign ${open ? 'hot' : ''}`}>{phase === 'idle' ? 'escrow' : open ? `escrow · ${eth(budget)} released` : `escrow · ${eth(budget)} locked`}</div>
       </Html>
     </group>
   )
