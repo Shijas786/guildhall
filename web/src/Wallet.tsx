@@ -36,7 +36,7 @@ export function WalletBar() {
     <ConnectButton.Custom>
       {({ account, chain, openConnectModal, openAccountModal, openChainModal, mounted }) => {
         if (!mounted) return null
-        if (!account || !chain) return <div className="panel wallet"><button className="primary" onClick={openConnectModal}>Connect wallet</button><span className="hint">Watch freely. Connect to post, fund or rent.</span></div>
+        if (!account || !chain) return <div className="panel wallet"><button className="primary" onClick={openConnectModal}>Connect wallet</button><span className="hint">No wallet needed for a free job. Connect to fund one yourself.</span></div>
         if (chain.unsupported) return <div className="panel wallet"><span className="st MOCK">Wrong network</span><button className="primary" onClick={openChainModal}>Switch to Sepolia</button><button onClick={openAccountModal}>{account.displayName}</button></div>
         return (
           <div className="panel wallet">

@@ -90,6 +90,7 @@ interface State {
   rentTotal: number
   works: Work[]
   server: Status | null
+  offline: boolean
   reading: Work | null
   talkLog: Line[]
   chats: Partial<Record<AgentId, Line[]>>
@@ -186,7 +187,12 @@ export const useGuild = create<State>((set, get) => {
   const serverStatus = async () => {
     if (!get().server || Date.now() - checked > 60000) {
       const first = !get().server
-      checked = Date.now(); set({ server: await status() })
+      checked = Date.now()
+      // a slow answer is not an offline server: ask again before calling anything MOCK
+      let st = await status()
+      for (let i = 0; !st && i < 3; i++) { await new Promise((r) => setTimeout(r, 1500)); st = await status() }
+      set({ server: st, offline: !st })
+      if (!st) checked = Date.now() - 45000
       // rental listings are kept by the server, so a reload shows what the escrow will actually pay
       if (first) for (const r of get().server?.rentals ?? []) patch(r.agent === 'raven' ? 'rival' : (r.agent as AgentId), { rented: true })
     }
@@ -514,7 +520,7 @@ export const useGuild = create<State>((set, get) => {
       rival: mk('rival', 'raven.guildhalltown.eth', 'Rival guild', '#111111', [8.5, 6], 55, 'attacker'),
     },
     phase: 'idle', jobNo: 0, jobTitle: '', budget: 0, bids: [], worker: null,
-    boardOpen: false, info: null, history: [], rentTotal: 0, works: [], server: null, reading: null, jobType: 'brief', talkLog: [], chats: {}, typing: null,
+    boardOpen: false, info: null, history: [], rentTotal: 0, works: [], server: null, offline: false, reading: null, jobType: 'brief', talkLog: [], chats: {}, typing: null,
     // a visitor talks to an agent: it answers from its own live record and the guild ledger
     ask: (id, text) => {
       text = text.trim().slice(0, 300)

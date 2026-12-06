@@ -143,7 +143,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         <div className="row"><span>Cost</span><b><Eth v={s.cost} /></b></div>
         <div className="row"><span>Jobs done</span><b>{s.agents.foreman.jobs}</b></div>
         <div className="row"><span>Rental income</span><b><Eth v={s.rentTotal} /></b></div>
-        <div className="sim">{s.server?.ai ? 'live AI agents' : 'MOCK: scripted agents'} · {s.server?.swap ? 'real swaps on Sepolia' : 'MOCK swaps'} · see Proof</div>
+        <div className="sim">{!s.server && !s.offline ? 'reaching the guild server…' : <>{s.server?.ai ? 'live AI agents' : 'MOCK: scripted agents'} · {s.server?.swap ? 'real swaps on Sepolia' : 'MOCK swaps'} · see Proof</>}</div>
       </div>
 
       <WalletBar />

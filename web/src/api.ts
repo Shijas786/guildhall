@@ -18,7 +18,7 @@ export const currentJob = () => job
 
 export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[]; minBounty?: string; maxBounty?: string; judgeFee?: string; rentals?: { agent: string; owner: string }[]; kinds?: JobType[] }
 export const status = (): Promise<Status | null> =>
-  fetch(BASE + '/api/status', { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  fetch(BASE + '/api/status', { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
 
 type Text = { text: string; model: string }
 // the kinds of job the town takes. Anything but a brief is made, checked and kept by the server, which hands back its id
