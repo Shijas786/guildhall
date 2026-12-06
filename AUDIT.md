@@ -1,6 +1,6 @@
 # Guildhall security and correctness audit
 
-Scope: the current `main` branch (including the Sepolia-ETH/wallet-connect changes through `169d75e`), covering `contracts/GuildEscrow.sol`, `web/server.js`, `web/governance/`, and the React job/payment flow. The review focused on escrow/payment integrity, abuse of the public API, key handling, and user-visible correctness. `npm audit` reported no known dependency vulnerabilities; `npm run lint` and `npm run build` pass.
+Scope: the current `main` branch (including the Sepolia-ETH/wallet-connect changes through `169d75e`), covering `contracts/GuildEscrow.sol`, `web/server.js`, `web/governance/`, and the React job/payment flow. The review focused on escrow/payment integrity, abuse of the public API, key handling, and user-visible correctness. `npm run lint` and `npm run build` pass; dependency audit findings are called out below.
 
 ## Fixed in this audit
 
@@ -38,6 +38,12 @@ The contract exposes `refund`, but `web/server.js` does not. If settlement canno
 
 Recommended fix: add an owner/guild-only refund path tied to the server-side job state machine, with explicit rejection/expiry conditions and a ledger entry.
 
+### Medium: wallet-connect dependency chain includes vulnerable transitive packages
+
+After the wallet-connect changes on `main`, `npm audit --audit-level=moderate` reports high-severity transitive vulnerabilities in `decode-uri-component`/`query-string`, `ws`, and `zod`, plus a moderate `uuid` issue, reached through RainbowKit/wagmi/WalletConnect/MetaMask packages. The suggested clean fix requires wagmi 3.x, but RainbowKit 2.2.11 currently declares a wagmi `^2.9.0` peer dependency, so the upgrade is blocked by the wallet UI stack rather than by this repo's own code. These are browser-side dependencies, so the practical impact is primarily denial of service or memory exhaustion for visitors rather than key disclosure.
+
+Recommended fix: track RainbowKit/wagmi compatibility and upgrade the wallet stack together when supported, or replace RainbowKit with a narrower wallet connector path that avoids the vulnerable WalletConnect dependency tree. Do not apply a blind major-version override without compatibility testing.
+
 ### Medium: key separation is only on-chain, not operational
 
 The guild master, judge, and agent keys are all held or derived on one server. Compromise of that server compromises every role at once. The README already discloses this as a demo limitation.
@@ -62,12 +68,11 @@ Recommended fix: use durable centralized limiting at the edge or a store shared 
 - React rendering escapes model- and user-generated text by default; no direct `dangerouslySetInnerHTML` use was found.
 - Model output is length-clipped before being embedded in subsequent prompts.
 - Settlement checks arithmetic overflow/overspend in the contract, marks state before external calls, and uses Solidity 0.8 checked arithmetic.
-- Dependencies currently have no reported vulnerabilities through `npm audit`.
 
 ## Verification performed
 
 - `npm ci`
-- `npm audit --audit-level=moderate` — 0 vulnerabilities
+- `npm audit --audit-level=moderate` — findings documented above in the wallet-connect dependency-chain item
 - `npm run lint` — passes with existing warnings
 - `npm run build` — passes
 - Manual review of escrow, treasury, API, and browser state/payment flows
