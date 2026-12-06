@@ -309,14 +309,24 @@ export const useGuild = create<State>((set, get) => {
       patch(bid.agent, { thought: `Writing: ${title}`, mood: 'neutral' })
       await wait(900)
       quip(bid.agent, feedback ? `You are rewriting your ${noun} after the judge rejected it for: ${feedback}.` : `You won the job at ${eth(bid.price)} and are starting to write the ${noun}.`, 'Writing...', 2000)
-      const [draft] = await Promise.all([live ? writeBrief(bid.agent, title, feedback, ticket?.id, type) : null, wait(Math.max(1800, bid.eta * 450))])
+      const [firstDraft] = await Promise.all([live ? writeBrief(bid.agent, title, feedback, ticket?.id, type) : null, wait(Math.max(1800, bid.eta * 450))])
+      let draft = firstDraft
+      if (live && !draft) {
+        await wait(3000)
+        draft = await writeBrief(bid.agent, title, feedback, ticket?.id, type)
+      }
       quip(bid.agent, `You finished the ${noun} and are running it to the judge.`, 'Done. Go go go!', 1400)
       patch(bid.agent, { target: [theme.checkpoint[0], theme.checkpoint[1] - 0.9], speed: 3 })
       await wait(1300)
       set({ phase: 'judging', gate: 'checking' })
       quip('judge', `${short(bid.agent)} arrives at your checkpoint with a finished ${noun}. Stop them and demand the work.`, 'Halt. Show me the work.', 2000)
       patch('judge', { thought: `Scoring ${a.ens}'s ${noun}` })
-      const [ruling] = await Promise.all([draft ? judgeBrief(title, draft.text, ticket?.id, bid.agent, draft.id) : null, wait(2400)])
+      const [firstRuling] = await Promise.all([draft ? judgeBrief(title, draft.text, ticket?.id, bid.agent, draft.id) : null, wait(2400)])
+      let ruling = firstRuling
+      if (live && draft && !ruling) {
+        await wait(3000)
+        ruling = await judgeBrief(title, draft.text, ticket?.id, bid.agent, draft.id)
+      }
       // with the model on, the judge's own score decides; the script only runs when the server is unreachable
       const s = ruling ? ruling.score : pass ? 78 + a.level * 4 + Math.floor(Math.random() * 8) : 31 + Math.floor(Math.random() * 12)
       if (ruling) pass = ruling.score >= 60
@@ -325,12 +335,13 @@ export const useGuild = create<State>((set, get) => {
         set((st) => ({ works: [{ id: ++seq, job: st.jobNo, title, agent: a.ens, brief: draft.text, score: s, reason: why, passed: pass, model: ruling.model, type, work: draft.id, lang: draft.lang, output: draft.output, ok: draft.ok, name: draft.name, abi: draft.abi, bytecode: draft.bytecode, image: draft.image }, ...st.works].slice(0, 40) }))
         if (pass) { lastBrief = draft.text || title; lastWork = draft.id }
       }
-      const tag = ruling ? ` [${ruling.model}]` : ''
+      const mock = live && !ruling
+      const tag = ruling ? ` [${ruling.model}]` : mock ? ' MOCK (scripted, the model did not answer)' : ''
       if (!pass) {
         set({ phase: 'rejected', gate: 'rejected' })
         sfx.reject()
         say('judge', ruling ? `Rejected! ${s}/100. ${why}` : `Rejected! ${s}/100. No sources.`, 3600)
-        note('judge', `Rejected! ${s}/100. ${why}`, !!ruling)
+        note('judge', `Rejected! ${s}/100. ${why}${mock ? ' MOCK (scripted, the model did not answer)' : ''}`, !!ruling)
         log('verdict', 'judge.guildhalltown.eth', `REJECTS ${a.ens}: score ${s}/100, ${why}${tag}`)
         patch(bid.agent, { rep: Math.max(0, a.rep - 8), mood: 'sulking', speed: 4.5, knockUntil: Date.now() + 1100, thought: 'Knocked back. I will cite sources next time.', target: [lane[0] * 2.4, theme.startZ - 2.6] })
         await wait(1500)
@@ -346,7 +357,7 @@ export const useGuild = create<State>((set, get) => {
       set({ gate: 'open' })
       sfx.approve()
       say('judge', `Verified! ${s}/100. Go!`, 2600)
-      note('judge', `Verified! ${s}/100.${ruling ? ` ${why}` : ''}`, !!ruling)
+      note('judge', `Verified! ${s}/100.${ruling ? ` ${why}` : ''}${mock ? ' MOCK (scripted, the model did not answer)' : ''}`, !!ruling)
       setTimeout(() => quip(bid.agent, `The judge just verified your ${noun} with ${s}/100${ruling ? ` (${why})` : ''}. The escrow will now pay you ${eth(bid.price)}.`, 'Yes!', 2200), 900)
       log('verdict', 'judge.guildhalltown.eth', `VERIFIES ${a.ens}: score ${s}/100${ruling ? `, ${why}` : ''}${tag}`)
       await wait(700)

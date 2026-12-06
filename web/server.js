@@ -276,7 +276,8 @@ createServer(async (req, res) => {
       const body = await read(req)
       if (url.pathname === '/api/ai') {
         if (!process.env.OPENAI_API_KEY || !PROMPTS[body.kind]) return send(res, 400, { error: 'unavailable' })
-        if (!allow('ai' + ip, 240, 600000) || ++aiToday > 20000) return send(res, 429, { error: 'busy' })
+        const jobWork = body.job && ['brief', 'judge'].includes(body.kind)
+        if (!allow(jobWork ? 'job' + ip : 'ai' + ip, jobWork ? 120 : 240, 600000) || ++aiToday > 20000) return send(res, 429, { error: 'busy' })
         // work on a job is only written for a job the server has seen funded, and is judged from the server's own copy
         if (body.job && ['brief', 'judge'].includes(body.kind)) {
           if (!jobs.canRun(body.job)) return send(res, 402, { error: 'job is not funded' })
