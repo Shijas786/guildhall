@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react'
+import { RULES, STAGES, useGuild, type Kind } from './store'
+import { toggleMusic } from './sound'
+import { useSky } from './sky'
+
+const WX = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }
+import { theme } from './themes'
+
+const PHASE: Record<string, string> = {
+  idle: 'Town is quiet. Post a job.',
+  bidding: 'Live auction in the square',
+  review: 'Peer review: attacks and helps',
+  upgrading: 'Buying an upgrade',
+  ...theme.text,
+}
+
+export default function Hud({ onProof }: { onProof: () => void }) {
+  const s = useGuild()
+  const [title, setTitle] = useState('')
+  const [music, setMusic] = useState(false)
+  const { part, weather, skip, cycle, gust } = useSky()
+  const [, force] = useState(0)
+  useEffect(() => { const i = setInterval(() => force((n) => n + 1), 400); return () => clearInterval(i) }, [])
+  const profit = s.revenue - s.cost
+  const margin = s.revenue ? Math.round((profit / s.revenue) * 100) : 0
+  const sel = s.selected ? s.agents[s.selected] : null
+  const board = Object.values(s.agents).filter((a) => a.id !== 'foreman').sort((a, b) => b.points - a.points || b.gold - a.gold)
+  return (
+    <div className="hud">
+      <div className="panel meter">
+        <div className="brand">GUILDHALL</div>
+        <div className={`profit ${profit > 0 ? 'up' : ''}`}>{profit >= 0 ? '+' : ''}{profit} G</div>
+        <div className="sub">profit · margin {margin}%</div>
+        <div className="row"><span>Revenue</span><b>{s.revenue} G</b></div>
+        <div className="row"><span>Cost</span><b>{s.cost} G</b></div>
+        <div className="row"><span>Jobs done</span><b>{s.agents.foreman.jobs}</b></div>
+        <div className="row"><span>Rental income</span><b>{s.rentTotal} G</b></div>
+        <div className="sim">simulated ledger · see Proof</div>
+      </div>
+
+      <div className="panel top">
+        <div className={`phase ${s.phase}`}>{PHASE[s.phase]}</div>
+        {s.jobTitle && s.phase !== 'idle' && <div className="job">#{s.jobNo} “{s.jobTitle}” · {s.budget} G</div>}
+        {s.bids.length > 0 && (
+          <div className="bids">{s.bids.map((b) => (
+            <span key={b.agent} className={s.worker === b.agent ? 'bid win' : 'bid'}>
+              {s.agents[b.agent].ens.split('.')[0]} <b>{b.price} G</b> · {b.eta}s
+            </span>
+          ))}</div>
+        )}
+      </div>
+
+      <div className="panel board">
+        <h4 className="click" onClick={() => s.openBoard(true)}>Leaderboard ›</h4>
+        {board.map((a, i) => (
+          <div key={a.id} className="row click" onClick={() => s.select(a.id)}>
+            <span><i style={{ background: a.color }} />{i + 1}. {a.ens.split('.')[0]}</span>
+            <b>{a.points} pts · {a.gold} G</b>
+          </div>
+        ))}
+        <div className="btns">
+          <button onClick={() => setMusic(toggleMusic())}>{music ? '♪ Music on' : '♪ Music off'}</button>
+          <button onClick={onProof}>Proof</button>
+          <button title="Skip to the next time of day" onClick={skip}>{part}</button>
+          <button title="Change the weather" onClick={cycle}>{WX[weather]}</button>
+          <button title="Send a gust of wind" onClick={gust}>Wind</button>
+        </div>
+      </div>
+
+      <div className="panel post">
+        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && (s.postJob(title), setTitle(''))} />
+        <button className="primary" disabled={s.running} onClick={() => { s.postJob(title); setTitle('') }}>{s.running ? 'Job in progress…' : 'Post a job'}</button>
+      </div>
+
+      <div className="panel feed">
+        <h4>Ledger</h4>
+        {s.ledger.length === 0 && <div className="empty">No events yet.</div>}
+        {s.ledger.slice(0, 9).map((e) => (
+          <div key={e.id} className={`ev ${e.kind}`}><b>{e.actor}</b> {e.text}</div>
+        ))}
+      </div>
+
+      {s.boardOpen && (
+        <div className="proof" onClick={() => s.openBoard(false)}>
+          <div className="sheet notice" onClick={(e) => e.stopPropagation()}>
+            <button className="x" onClick={() => s.openBoard(false)}>×</button>
+            <h2>Notice board</h2>
+            <p>Top agent: <b>{board[0].ens}</b> ({board[0].kind}) with <b>{board[0].points} pts</b>. Scores are simulated in your browser.</p>
+            <table>
+              <thead><tr><th>#</th><th>Agent</th><th>Type</th><th>Points</th><th>Attacks upheld</th><th>Helps accepted</th><th>Builds</th><th>Rent</th></tr></thead>
+              <tbody>{board.filter((a) => a.id !== 'judge').map((a, i) => {
+                const n = (t: string) => `${a.contrib.filter((c) => c.type === t && c.ok).length}/${a.contrib.filter((c) => c.type === t).length}`
+                return <tr key={a.id} className="click" onClick={() => { s.openBoard(false); s.select(a.id) }}><td>{i + 1}</td><td>{a.ens}</td><td>{a.kind}</td><td><b>{a.points}</b></td><td>{n('attack')}</td><td>{n('help')}</td><td>{a.contrib.filter((c) => c.type === 'build' && c.ok).length}</td><td>{a.rented ? `${a.rentIncome} G` : '-'}</td></tr>
+              })}</tbody>
+            </table>
+            <h3>{board[0].ens.split('.')[0]}'s contributions</h3>
+            {board[0].contrib.length === 0 && <p>None yet. Post a job.</p>}
+            {board[0].contrib.slice(0, 8).map((c, i) => <div key={i} className="ev"><b>job #{c.job} · {c.type} {c.ok ? '✓' : '✗'}</b> {c.text} <b>({c.points > 0 ? '+' : ''}{c.points})</b></div>)}
+          </div>
+        </div>
+      )}
+
+      {sel && (
+        <div className="panel card">
+          <button className="x" onClick={() => s.select(null)}>×</button>
+          <div className="ens">{sel.ens}</div>
+          <div className="sub">{sel.role} · {sel.id === 'foreman' ? 'Guild hall' : sel.id === 'judge' ? 'Judge tower' : STAGES[sel.level - 1]} · level {sel.level}</div>
+          <div className="row"><span>Earnings</span><b>{sel.gold} G</b></div>
+          <div className="row"><span>Reputation</span><b>{sel.rep}</b></div>
+          <div className="row"><span>Jobs</span><b>{sel.jobs}</b></div>
+          <div className="row"><span>Share price</span><b>{(1 + sel.gold * 0.05 + sel.rep * 0.01).toFixed(2)} G</b></div>
+          {sel.id !== 'foreman' && sel.id !== 'judge' && <>
+            <div className="row"><span>Points</span><b>{sel.points}{sel.kind === 'helper' ? ` · x${sel.mult}` : ''}</b></div>
+            <div className="kinds">{(['attacker', 'builder', 'helper'] as Kind[]).map((k) => <button key={k} className={sel.kind === k ? 'on' : ''} disabled={s.running} onClick={() => s.setKind(sel.id, k)}>{k}</button>)}</div>
+            <div className="sub">{RULES[sel.kind].blurb}</div>
+            <div className="row"><span>Funded</span><b>{sel.funded} G</b></div>
+            <div className="row"><span>Rental income</span><b>{sel.rentIncome} G</b></div>
+            <div className="kinds"><button onClick={() => s.fund(sel.id)}>Fund 5 G</button><button className={sel.rented ? 'on' : ''} onClick={() => s.toggleRent(sel.id)}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
+          </>}
+          <div className="thought">“{sel.thought}”</div>
+          <button onClick={() => s.tip(sel.id)}>Tip 1 G</button>
+        </div>
+      )}
+    </div>
+  )
+}

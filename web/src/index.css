@@ -1,0 +1,97 @@
+:root { font-family: 'Nunito', system-ui, sans-serif; color: #111; }
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #f3f2ee; }
+canvas { display: block; }
+.tag, .name { font: 800 10px/1 'Nunito', system-ui; white-space: nowrap; letter-spacing: 1.5px; text-transform: uppercase; color: #111; opacity: .55; text-align: center; }
+.tag.hall { opacity: 1; font-size: 12px; }
+.name { opacity: .8; }
+.bubble { background: #fff; border: 2.5px solid #111; border-radius: 12px; padding: 5px 10px; font: 800 13px/1.2 'Nunito', system-ui; white-space: nowrap; animation: pop .25s cubic-bezier(.3,1.6,.6,1); position: relative; }
+.bubble::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 9px; height: 9px; background: #fff; border: solid #111; border-width: 0 2.5px 2.5px 0; transform: translateX(-50%) rotate(45deg); }
+.bubble.small { font-size: 11px; padding: 3px 8px; }
+@keyframes pop { from { transform: scale(0) translateY(10px); } }
+.hud { position: fixed; inset: 0; pointer-events: none; z-index: 20000000; }
+.panel { position: absolute; pointer-events: auto; background: #fff; border: 3px solid #111; border-radius: 16px; padding: 12px 14px; }
+.panel.meter { box-shadow: 4px 5px 0 #111; }
+.panel.post { background: #fff; }
+.meter { top: 16px; left: 16px; width: 210px; }
+.brand { font-weight: 800; letter-spacing: 3px; font-size: 11px; opacity: .55; }
+.profit { font-size: 64px; letter-spacing: -2px; font-weight: 900; line-height: 1.1; transition: color .4s; }
+.profit.up { color: #111; }
+.sub { font-size: 11px; opacity: .55; margin-bottom: 8px; letter-spacing: 2px; text-transform: uppercase; }
+.sim { font-size: 10px; margin-top: 6px; opacity: .6; text-transform: uppercase; letter-spacing: 1px; }
+.row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 2px 0; gap: 10px; }
+.row.click { cursor: pointer; } .row.click:hover { background: #fff; }
+.row i { border: 2px solid #111; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.top { top: 16px; right: 16px; text-align: left; width: 320px; }
+.phase { font-weight: 900; font-size: 17px; }
+.phase.rejected { animation: shake .4s 2; }
+
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.job { font-size: 13px; margin-top: 2px; }
+.bids { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.bids .bid { border: 2px solid; border-radius: 999px; padding: 3px 9px; font-size: 12px; background: #fff; animation: pop .25s; }
+.bids .bid.win { background: #fff; }
+.board { bottom: 18px; right: 16px; width: 230px; }
+h4 { margin: 0 0 6px; font-size: 11px; opacity: .55; letter-spacing: 2px; text-transform: uppercase; }
+.btns { display: flex; gap: 6px; margin-top: 8px; }
+button { font: 800 13px 'Nunito', system-ui; border: 2.5px solid #111; background: #fff; border-radius: 12px; padding: 7px 12px; cursor: pointer; transition: transform .08s, box-shadow .08s; }
+button:hover { transform: translateY(-1px); } button:active { transform: translateY(2px); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: #fff; font-size: 15px; padding: 10px 18px; }
+.post { bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+.post input { font: 600 14px 'Nunito', system-ui; border: 2.5px solid #111; border-radius: 12px; padding: 8px 12px; width: 300px; outline: none; }
+.feed { bottom: 18px; left: 16px; width: 330px; max-height: 44vh; overflow: hidden; }
+.ev { font-size: 12px; padding: 4px 0; border-bottom: 1px dashed #11133; animation: pop .25s; }
+.ev.verdict b::before { content: '⚖ '; } .ev.payment, .ev.swap, .ev.upgrade { background: #1111110d; }
+.empty { font-size: 12px; opacity: .6; }
+.card { top: 16px; right: 16px; width: 250px; }
+.ens { font-weight: 900; font-size: 16px; }
+.thought { font-style: italic; font-size: 13px; margin: 8px 0; }
+.x { position: absolute; top: 8px; right: 8px; padding: 0 8px; box-shadow: none; }
+.proof { position: fixed; inset: 0; background: #f3f2eecc; display: grid; place-items: center; z-index: 50; pointer-events: auto; }
+.sheet { position: relative; background: #fff; border: 3px solid #111; border-radius: 20px; width: min(920px, 94vw); max-height: 88vh; overflow: auto; padding: 22px 26px; }
+.sheet h2 { margin: 0; font-size: 30px; font-weight: 900; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 10px 0 18px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #11122; vertical-align: top; }
+.st { font-weight: 800; padding: 2px 8px; border-radius: 999px; font-size: 11px; text-transform: uppercase; }
+.st.simulated { background: #ffe2a8; } .st.real { background: #b8ecc9; } .st.on-chain { background: #b8ecc9; white-space: nowrap; } .proof a { color: #111; font-weight: 800; }
+@media (max-width: 820px) {
+  .board, .feed { display: none; }
+  .meter { width: 150px; padding: 8px 10px; } .profit { font-size: 26px; }
+  .top { top: auto; right: 3vw; bottom: 84px; width: 94vw; }
+  .post input { width: 46vw; } .card { bottom: 150px; right: 8px; }
+}
+
+.profit, .phase, .sheet h2, .ens, button.primary { font-family: 'Lilita One', 'Nunito', system-ui; font-weight: 400; }
+.phase { font-size: 20px; text-transform: uppercase; letter-spacing: .5px; }
+button { box-shadow: 3px 4px 0 #111; }
+button:active { box-shadow: none; transform: translate(3px, 4px); }
+button.primary { background: #111; color: #fff; border-radius: 999px; text-transform: uppercase; letter-spacing: 1px; }
+.panel.top, .panel.board, .panel.feed, .panel.card, .panel.post, .sheet { box-shadow: 4px 5px 0 #111; }
+.post input { border-radius: 999px; }
+
+.tag.sign { opacity: 1; background: #111; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 10px; }
+.tag.sign.hot { background: #fff; color: #111; outline: 2px solid #111; }
+.tag.sign.bad { background: #fff; color: #111; outline: 2px solid #111; text-decoration: line-through; }
+.plate { font: 800 9px/1 'Nunito', system-ui; color: #2a211b; white-space: nowrap; }
+.ticker { color: #fff; text-align: center; white-space: nowrap; display: grid; gap: 4px; font: 800 9px/1 'Nunito', system-ui; letter-spacing: 1px; text-transform: uppercase; }
+.ticker b { font: 400 18px/1 'Lilita One', system-ui; color: #fff; }
+.ticker i { font-style: normal; font-size: 8px; letter-spacing: .5px; color: #fff; opacity: .8; }
+
+.tag, .name { opacity: .8; }
+
+.kinds { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; } .kinds button { flex: 1; text-transform: capitalize; font-size: 12px; padding: 5px 6px; } .kinds button.on { background: #111; color: #fff; }
+.click { cursor: pointer; } .sheet.notice { max-width: 760px; } .sheet.notice tr.click:hover { background: #fff; }
+.ev.attack b::before { content: '⚔ '; } .ev.help b::before { content: '✚ '; } .ev.rent { background: #1111110d; }
+
+.brand { font: 900 15px/1 'Nunito', system-ui; letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; pointer-events: none; }
+.brand i { font-style: normal; margin-right: 6px; }
+.tint { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: multiply; z-index: 10000; background: #fff; }
+.tip { position: fixed; left: 0; top: 0; z-index: 30000000; pointer-events: none; opacity: 0; transition: opacity .15s; background: #111; color: #fff; font: 800 11px/1 'Nunito', system-ui; padding: 6px 9px; border-radius: 8px; white-space: nowrap; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.btns button { font-size: 11px; padding: 6px 9px; }
+
+.name.main { opacity: 1; color: #111; border: 2px solid #111; border-radius: 999px; padding: 4px 9px; font-size: 11px; box-shadow: 2px 2px 0 #111; }
+.tag, .name, .bubble { transition: opacity .18s; }
+.dodge { opacity: 0 !important; pointer-events: none; }
+.flat { backface-visibility: hidden; pointer-events: none; }
