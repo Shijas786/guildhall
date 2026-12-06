@@ -3,11 +3,12 @@ import { ConnectButton, RainbowKitProvider, getDefaultConfig, lightTheme } from 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { WagmiProvider, http, useAccount, useBalance, useEnsName } from 'wagmi'
 import { sepolia } from 'wagmi/chains'
+import { getAccount, writeContract } from 'wagmi/actions'
 import { CURRENCY, fmt } from '../currency.js'
 
 // The chain allowlist: Sepolia only. Any other chain is refused and the wallet is asked to switch.
 export const ALLOWED = [CURRENCY.chainId]
-const config = getDefaultConfig({
+export const config = getDefaultConfig({
   appName: 'Guildhall',
   projectId: (import.meta.env.VITE_WC_ID as string | undefined) ?? 'fe34153f6b31c344d6cbcc7008c37144',
   chains: [sepolia],
@@ -48,3 +49,9 @@ export function WalletBar() {
     </ConnectButton.Custom>
   )
 }
+
+// the visitor's own wallet locks the bounty in the escrow: one post(id, title) call carrying the ETH
+const escrowAbi = [{ type: 'function', name: 'post', stateMutability: 'payable', inputs: [{ name: 'id', type: 'uint256' }, { name: 'title', type: 'string' }], outputs: [] }] as const
+export const walletAddress = () => { const a = getAccount(config); return a.isConnected && ALLOWED.includes(a.chainId ?? 0) ? a.address ?? null : null }
+export const depositBounty = (escrow: string, id: string, title: string, budget: string) =>
+  writeContract(config, { address: escrow as `0x${string}`, abi: escrowAbi, functionName: 'post', args: [BigInt(id), title], value: BigInt(budget), chainId: sepolia.id })

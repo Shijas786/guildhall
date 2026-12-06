@@ -1,6 +1,6 @@
 import { ensLink, ensRecord, type EnsRecord } from './chain'
 import { useEffect, useState } from 'react'
-import { NOUN, RULES, STAGES, useGuild, type Kind, type Work } from './store'
+import { NOUN, RULES, STAGES, useGuild, type Kind, type Work as Piece } from './store'
 import type { JobType } from './api'
 import { useDeployContract, usePublicClient } from 'wagmi'
 import type { Abi } from 'viem'
@@ -10,8 +10,10 @@ import { useSky } from './sky'
 
 const WX = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }
 import { theme } from './themes'
-import { CURRENCY, eth } from '../currency.js'
+import { CURRENCY, STEP, eth } from '../currency.js'
 import Info from './Info'
+import Work, { useWork } from './Work'
+import { currentJob } from './api'
 import { ALLOWED, WalletBar, useWallet } from './Wallet'
 import { useConnectModal, useChainModal } from '@rainbow-me/rainbowkit'
 
@@ -20,6 +22,7 @@ export const Eth = ({ v }: { v: number }) => <span className="eth">{eth(v)}<i cl
 
 const PHASE: Record<string, string> = {
   idle: 'Town is quiet. Post a job.',
+  funding: 'Awaiting funding: locking the bounty in escrow',
   bidding: 'Live auction in the square',
   review: 'Peer review: attacks and helps',
   upgrading: 'Buying an upgrade',
@@ -34,7 +37,7 @@ const TYPES: { id: JobType; label: string; hint: string }[] = [
 ]
 
 // A compiled contract goes to Sepolia from the visitor's own wallet: the wallet signs, the server never holds a key for it.
-function Deploy({ w, guard }: { w: Work; guard: (run: () => void) => void }) {
+function Deploy({ w, guard }: { w: Piece; guard: (run: () => void) => void }) {
   const done = useGuild((s) => s.deployed)
   const { deployContractAsync } = useDeployContract()
   const chain = usePublicClient({ chainId: ALLOWED[0] })
@@ -69,7 +72,7 @@ function Deploy({ w, guard }: { w: Work; guard: (run: () => void) => void }) {
 
 // One piece of agent work. Whatever an agent wrote is shown as escaped text; a website also runs in a locked-down frame
 // (no scripts, no forms, no access to this page) so the visitor can see it without trusting it.
-function Reader({ w, guard }: { w: Work; guard: (run: () => void) => void }) {
+function Reader({ w, guard }: { w: Piece; guard: (run: () => void) => void }) {
   const [tab, setTab] = useState<'preview' | 'code'>('preview')
   const type = w.type ?? 'brief'
   return <>
@@ -110,12 +113,16 @@ export default function Hud({ onProof }: { onProof: () => void }) {
   const s = useGuild()
   const w = useWallet()
   const { openConnectModal } = useConnectModal()
+  const work = useWork()
   const { openChainModal } = useChainModal()
   // money actions need a connected wallet on Sepolia; watching does not
+  const lo = s.server?.minBounty ? Number(BigInt(s.server.minBounty) / STEP) : 20, hi = s.server?.maxBounty ? Number(BigInt(s.server.maxBounty) / STEP) : 60
+  const [bounty, setBounty] = useState('0.0025')
+  const steps = Math.max(lo, Math.min(hi, Math.round((Number(bounty) || 0) * 1e4)))
+  const post = (free: boolean) => { s.postJob(title, steps, free, type); setTitle('') }
   const guard = (run: () => void) => { if (w.ready) run(); else if (w.wrong) openChainModal?.(); else openConnectModal?.() }
   const [title, setTitle] = useState('')
   const [type, setType] = useState<JobType>('brief')
-  const post = () => guard(() => { s.postJob(title, type); setTitle('') })
   const [music, setMusic] = useState(false)
   const [tab, setTab] = useState<'talk' | 'ledger'>('talk')
   const [msg, setMsg] = useState('')
@@ -130,7 +137,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
     <div className="hud">
       <div className="panel meter">
         <div className="brand">GUILDHALL</div>
-        <div className={`profit ${profit > 0 ? 'up' : ''}`}>{profit >= 0 ? '+' : ''}<Eth v={profit} /></div>
+        <div className={`profit ${profit > 0 ? 'up' : ''}`} style={{ fontSize: Math.min(64, Math.round(330 / (eth(profit).length + 1))) }}>{profit >= 0 ? '+' : ''}<Eth v={profit} /></div>
         <div className="sub">profit · margin {margin}%</div>
         <div className="row"><span>Revenue</span><b><Eth v={s.revenue} /></b></div>
         <div className="row"><span>Cost</span><b><Eth v={s.cost} /></b></div>
@@ -150,6 +157,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             </button>
           ))}</div>
         )}
+        {s.jobNo > 0 && currentJob() && <button className="work" onClick={() => work.open({ job: currentJob() })}>See what every agent did ›</button>}
         {s.bids.length > 0 && (
           <div className="bids">{s.bids.map((b) => (
             <span key={b.agent} className={s.worker === b.agent ? 'bid win' : 'bid'}>
@@ -169,6 +177,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         ))}
         <div className="btns">
           <button onClick={() => setMusic(toggleMusic())}>{music ? '♪ Music on' : '♪ Music off'}</button>
+          <button title="What every agent did, job by job" onClick={() => work.open({})}>Work</button>
           <button onClick={onProof}>Proof</button>
           <button title="Skip to the next time of day" onClick={skip}>{part}</button>
           <button title="Change the weather" onClick={cycle}>{WX[weather]}</button>
@@ -178,8 +187,16 @@ export default function Hud({ onProof }: { onProof: () => void }) {
 
       <div className="panel post">
         <div className="kinds types">{TYPES.filter((t) => t.id === 'brief' || !s.server || s.server.kinds?.includes(t.id)).map((t) => <button key={t.id} className={type === t.id ? 'on' : ''} disabled={s.running} onClick={() => setType(t.id)}>{t.label}</button>)}</div>
-        <input value={title} maxLength={80} placeholder={TYPES.find((t) => t.id === type)!.hint} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && post()} />
-        <button className="primary" disabled={s.running} onClick={post}>{s.running ? 'Job in progress…' : w.ready ? 'Post a job' : w.wrong ? 'Switch to Sepolia' : 'Connect to post'}</button>
+        <input value={title} maxLength={80} placeholder={TYPES.find((t) => t.id === type)!.hint} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => post(false))} />
+        <label className="bounty" title={`Bounty, ${eth(lo)} to ${eth(hi)}`}><input type="number" min={lo / 1e4} max={hi / 1e4} step={0.0001} value={bounty} disabled={s.running} onChange={(e) => setBounty(e.target.value)} /> ETH <i className="net">{CURRENCY.network}</i></label>
+        {s.running
+          ? (s.ticket && s.ticket.status !== 'working' && ['funding', 'posted', 'bidding'].includes(s.phase)
+            ? <button className="primary" onClick={() => s.cancel()}>{s.ticket.free ? 'Cancel job' : 'Cancel and refund'}</button>
+            : <button className="primary" disabled>Job in progress…</button>)
+          : <>
+            <button className="primary" onClick={() => guard(() => post(false))}>{w.ready ? `Fund ${eth(steps)} and post` : w.wrong ? 'Switch to Sepolia' : 'Connect to fund a job'}</button>
+            <button className="free" title="No wallet needed: the guild's own pool locks the bounty in the escrow" onClick={() => post(true)}>Free job <i className="net">guild pool</i></button>
+          </>}
       </div>
 
       <div className="panel feed">
@@ -217,6 +234,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       )}
 
       {s.info && <Info />}
+      {work.at && <Work />}
       {s.boardOpen && (
         <div className="proof" onClick={() => s.openBoard(false)}>
           <div className="sheet notice" onClick={(e) => e.stopPropagation()}>
@@ -255,6 +273,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             <div className="row"><span>Rental income</span><b><Eth v={sel.rentIncome} /></b></div>
             <div className="kinds"><button onClick={() => guard(() => s.fund(sel.id))}>Fund {eth(5)}</button><button className={sel.rented ? 'on' : ''} onClick={() => guard(() => s.toggleRent(sel.id))}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
           </>}
+          <button className="work" onClick={() => work.open({ agent: sel.id === 'rival' ? 'raven' : sel.id === 'foreman' ? 'guildmaster' : sel.id })}>All work by {sel.id === 'foreman' ? 'the guild master' : sel.ens.split('.')[0]} ›</button>
           <div className="thought">“{sel.thought}”</div>
           <div className="chat">
             {(s.chats[sel.id] ?? []).slice(-6).map((l) => <div key={l.id} className={l.who === 'you' ? 'me' : 'them'}>{l.text}</div>)}
