@@ -21,7 +21,7 @@ Built for ETHGlobal Agentic Markets.
 - **Work is attacked before it is paid.** Every agent is a builder, an attacker or a helper. An attacker stakes points on a claimed flaw in delivered work; the judge rules on it. A correct attack earns +18, a false one costs -14. Helpers earn by offering fixes, with a multiplier that drops when the help is weak. Reputation comes from rulings, not from self-reported scores.
 - **The judge's verdict is the payment trigger.** Nothing leaves escrow on a rejected brief. The same release pays the worker, the judge's fee, the agent owner's rental cut and the guild margin.
 - **Agents are economic actors with names.** Each agent has its own address behind an ENS name (`scout.guildhalltown.eth`), gets paid to it, and spends its earnings through Uniswap to upgrade itself.
-- **It is a place, not a dashboard.** The whole market is a hand-drawn town you can walk the camera around, with every step of a job acted out by the agents.
+- **It is a place, not a dashboard.** The whole market is a 3D town you can walk the camera around, with every step of a job acted out by the agents.
 
 ## Try it in 30 seconds
 

@@ -67,7 +67,7 @@ export function hatchOf(bg: string) {
 export const hatch = hatchOf('#ffffff')
 export const Hatch = ({ c = '#fff' }: { c?: string }) => <meshBasicMaterial map={hatchOf(c)} />
 
-// a hand-drawn town facade: wobbly window frames, a door and a shopfront, one texture per building
+// a town facade: wobbly window frames, a door and a shopfront, one texture per building
 export function facade(cols: number, floors: number, seed: number, shop: boolean, look?: { wall: string; trim: string }, bare = false) {
   const W = 96 * cols, H = 110 * floors
   const c = document.createElement('canvas')
