@@ -4,21 +4,34 @@ import vm from 'node:vm'
 
 let code = ''
 for await (const chunk of process.stdin) code += chunk
-const out = []
-const emit = (s) => { if (out.length < 200 && typeof s === 'string') out.push(s.slice(0, 400)) }
-// the script's world holds nothing from this process: its console is built inside the context and only hands back strings
-const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } })
-vm.runInContext(`(emit) => {
-  const show = (x) => { if (typeof x === 'string') return x; try { const j = JSON.stringify(x); return j === undefined ? String(x) : j } catch { return String(x) } }
-  const log = (...a) => { emit(a.map(show).join(' ')) }
+// the script's world holds nothing from this process: its console is built inside the context, keeps the log there and
+// hands back one string at the end. It captures what it needs up front, so the script cannot swap those out from under it.
+// Promises the script awaits are drained inside the same 2 second limit.
+const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' })
+const dump = vm.runInContext(`(() => {
+  'use strict'
+  const S = String, J = JSON.stringify
+  let buf = '', lines = 0, cut = false
+  const show = (x) => { if (typeof x === 'string') return x; try { const j = J(x); return j === undefined ? S(x) : j } catch (e) { try { return S(x) } catch (e2) { return '?' } } }
+  const log = (...a) => {
+    let line = ''
+    for (let i = 0; i < a.length && i < 20; i++) line += (i ? ' ' : '') + show(a[i])
+    if (lines >= 200 || buf.length + line.length > 3800) { cut = true; return }
+    lines++; buf += line + '\\n'
+  }
   globalThis.console = Object.freeze({ log, info: log, warn: log, error: log })
-}`, context)(emit)
+  // a run that logged more than fits is not a clean pass: say so instead of dropping what came after
+  return () => buf + (cut ? 'ERROR: the script printed more than the sandbox keeps (200 lines), so later results are missing\\n' : '')
+})()`, context)
+let failed = ''
 try {
   new vm.Script(code, { filename: 'work.js' }).runInContext(context, { timeout: 2000 })
 } catch (e) {
   let m = 'error'
   try { m = String(e && e.message ? e.message : e) } catch { /* keep the default */ }
-  out.push(`ERROR: ${m}`)
+  failed = `ERROR: ${m}`
 }
-process.stdout.write(out.join('\n').slice(0, 4000))
+let text = ''
+try { text = dump() } catch { /* nothing logged */ }
+process.stdout.write((typeof text === 'string' ? text : '') + failed)
 process.exit(0)
