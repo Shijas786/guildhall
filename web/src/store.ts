@@ -1,6 +1,7 @@
-import { speak, talk, findFlaw, fundAgent, judgeBrief, lockJob, offerFix, rule, settleJob, status, swapTx, treasuryBonus, treasuryGrab, writeBrief, type Status } from './api'
+import { speak, talk, findFlaw, fundAgent, judgeBrief, createJob, confirmDeposit, cancelJob, closeBids, type JobTicket, offerFix, rule, settleJob, listForRent, status, swapTx, treasuryBonus, treasuryGrab, writeBrief, type Status } from './api'
 import { EXPLORER, quote } from './chain'
-import { eth, toWei } from '../currency.js'
+import { STEP, eth, toWei } from '../currency.js'
+import { depositBounty, walletAddress } from './Wallet'
 import { create } from 'zustand'
 import { sfx } from './sound'
 import { theme } from './themes'
@@ -9,7 +10,7 @@ import { theme } from './themes'
 const LV = Math.min(4, Math.max(1, Number(new URLSearchParams(location.search).get('lv')) || 1))
 
 export type AgentId = 'foreman' | 'scout' | 'scribe' | 'judge' | 'rival'
-export type Phase = 'idle' | 'posted' | 'bidding' | 'working' | 'judging' | 'rejected' | 'review' | 'paid' | 'upgrading'
+export type Phase = 'idle' | 'funding' | 'posted' | 'bidding' | 'working' | 'judging' | 'rejected' | 'review' | 'paid' | 'upgrading'
 
 export interface Agent {
   id: AgentId
@@ -97,7 +98,9 @@ interface State {
   fund: (id: AgentId) => void
   toggleRent: (id: AgentId) => void
   select: (id: AgentId | null) => void
-  postJob: (title?: string) => void
+  postJob: (title?: string, bounty?: number, free?: boolean) => void
+  ticket: JobTicket | null
+  cancel: () => void
   tip: (id: AgentId) => void
 }
 
@@ -165,19 +168,47 @@ export const useGuild = create<State>((set, get) => {
 
   let checked = 0
   const serverStatus = async () => {
-    if (!get().server || Date.now() - checked > 60000) { checked = Date.now(); set({ server: await status() }) }
+    if (!get().server || Date.now() - checked > 60000) {
+      const first = !get().server
+      checked = Date.now(); set({ server: await status() })
+      // rental listings are kept by the server, so a reload shows what the escrow will actually pay
+      if (first) for (const r of get().server?.rentals ?? []) patch(r.agent === 'raven' ? 'rival' : (r.agent as AgentId), { rented: true })
+    }
     return get().server
   }
   setTimeout(() => void serverStatus(), 0)
 
-  async function run(title: string) {
-    const budget = 20 + Math.floor(Math.random() * 11)
-    set((s) => ({ running: true, phase: 'posted', jobNo: s.jobNo + 1, jobTitle: title, budget, bids: [], worker: null }))
+  let cancelled = false
+  async function run(title: string, budget: number, free: boolean) {
+    cancelled = false
+    set((s) => ({ running: true, phase: 'funding', ticket: null, jobNo: s.jobNo + 1, jobTitle: title, budget, bids: [], worker: null }))
     sfx.post()
     log('job', 'patron', `Job posted: "${title}"`, budget)
-    // the payment is locked in the escrow contract before any agent moves
-    const locking = (await serverStatus())?.escrow ? lockJob(title, toWei(budget)) : null
-    void locking?.then((l) => l && log('payment', 'patron', `locks ${eth(budget)} in the escrow contract on Sepolia`, budget, `${EXPLORER}/tx/${l.hash}`))
+    // No agent moves until the money is in the escrow. A paid job is locked by the visitor's own wallet and the server reads
+    // the receipt before it calls the job funded; a free job is locked from the guild's pool and is labelled as such.
+    const online = !!(await serverStatus())?.escrow
+    let ticket: JobTicket | null = null
+    const stop = (why: string) => { log('job', 'patron', why); set({ phase: 'idle', running: false, ticket: null, bids: [] }); return }
+    if (online) {
+      const patron = free ? null : walletAddress()
+      if (!free && !patron) return stop('Job not posted: connect a wallet on Sepolia, or post a free job.')
+      set({ phase: 'funding' })
+      ticket = await createJob(title, toWei(budget), patron, free)
+      if (!ticket) return stop('Job not posted: the guild server refused it.')
+      set({ ticket })
+      if (free) log('payment', 'guild pool', `FREE JOB: the guild's pool locks ${eth(budget)} in the escrow on Sepolia`, budget, `${EXPLORER}/tx/${ticket.hash}`)
+      else {
+        log('job', 'patron', `Job #${get().jobNo} is awaiting funding: confirm ${eth(budget)} in your wallet`)
+        let hash: string | null = null
+        try { hash = await depositBounty(ticket.escrow, ticket.id, title, ticket.budget) } catch { hash = null }
+        if (!hash) { void cancelJob(ticket.id); return stop('Job cancelled: the deposit was not sent.') }
+        log('payment', 'patron', `deposit sent from ${patron!.slice(0, 6)}…${patron!.slice(-4)}; the guild server is reading the receipt`, budget, `${EXPLORER}/tx/${hash}`)
+        const ok = await confirmDeposit(ticket.id, hash)
+        if (!ok) return stop('Job not funded: the server could not verify the deposit on Sepolia.')
+        log('payment', 'escrow', `deposit verified on Sepolia: ${eth(budget)} locked by the patron's wallet`, budget, `${EXPLORER}/tx/${hash}`)
+      }
+    } else log('payment', 'patron', `MOCK: the guild server is unreachable, so no ETH is locked for this job`, budget)
+    set({ phase: 'posted' })
     quip('foreman', `A patron just posted a new job worth ${eth(budget)}: "${title}". Open the auction and call the agents to the square.`, theme.text.start)
     patch('foreman', { thought: `Auctioning: ${title}` })
     await wait(900)
@@ -226,6 +257,10 @@ export const useGuild = create<State>((set, get) => {
       log('bid', get().agents.rival.ens, `undercuts the field: ${eth(rb.price)}`, rb.price)
       await wait(900)
     }
+    // the auction closes: the bids go on the server's record before any work exists. Until here the patron can still cancel.
+    if (cancelled) return
+    if (ticket && !(await closeBids(ticket.id, bids.map((b) => ({ agent: b.agent, price: toWei(b.price), eta: b.eta }))))) { if (!cancelled) stop('Job stopped: the server did not accept the bids.'); return }
+    set({ ticket: ticket ? { ...ticket, status: 'working' } : null })
     const score = (b: Bid) => get().agents[b.agent].rep * 0.6 - b.price * 1.2 - b.eta + get().agents[b.agent].funded * 0.8
     const ranked = [...bids].sort((x, y) => score(y) - score(x))
     // the rival undercuts first so the judge's rejection plays out on screen
@@ -247,14 +282,14 @@ export const useGuild = create<State>((set, get) => {
       patch(bid.agent, { thought: `Writing: ${title}`, mood: 'neutral' })
       await wait(900)
       quip(bid.agent, feedback ? `You are rewriting your brief after the judge rejected it for: ${feedback}.` : `You won the job at ${eth(bid.price)} and are starting to write the brief.`, 'Writing...', 2000)
-      const [draft] = await Promise.all([live ? writeBrief(bid.agent, title, feedback) : null, wait(Math.max(1800, bid.eta * 450))])
+      const [draft] = await Promise.all([live ? writeBrief(bid.agent, title, feedback, ticket?.id) : null, wait(Math.max(1800, bid.eta * 450))])
       quip(bid.agent, 'You finished the brief and are running it to the judge.', 'Done. Go go go!', 1400)
       patch(bid.agent, { target: [theme.checkpoint[0], theme.checkpoint[1] - 0.9], speed: 3 })
       await wait(1300)
       set({ phase: 'judging', gate: 'checking' })
       quip('judge', `${short(bid.agent)} arrives at your checkpoint with a finished brief. Stop them and demand the work.`, 'Halt. Show me the work.', 2000)
       patch('judge', { thought: `Scoring ${a.ens}'s brief` })
-      const [ruling] = await Promise.all([draft ? judgeBrief(title, draft.text) : null, wait(2400)])
+      const [ruling] = await Promise.all([draft ? judgeBrief(title, draft.text, ticket?.id, bid.agent) : null, wait(2400)])
       // with the model on, the judge's own score decides; the script only runs when the server is unreachable
       const s = ruling ? ruling.score : pass ? 78 + a.level * 4 + Math.floor(Math.random() * 8) : 31 + Math.floor(Math.random() * 12)
       if (ruling) pass = ruling.score >= 60
@@ -377,9 +412,8 @@ export const useGuild = create<State>((set, get) => {
     set((s) => ({ phase: 'paid', revenue: s.revenue + budget, cost: s.cost + second.price + judgeFee, coinBurst: s.coinBurst + 1 }))
     sfx.coin()
     // the judge's verdict releases the escrow: worker, judge and the agent's owner are paid in one transaction
-    const locked = await locking
     const rentCut = w.rented ? Math.min(Math.round(second.price * 0.2), budget - second.price - judgeFee) : 0
-    const paid = locked ? await settleJob(locked.id, second.agent === 'rival' ? 'raven' : second.agent, toWei(second.price), toWei(judgeFee), toWei(rentCut), lastScore) : null
+    const paid = ticket ? await settleJob(ticket.id) : null
     const link = paid ? `${EXPLORER}/tx/${paid.hash}` : undefined
     if (paid) log('payment', 'escrow', `releases job #${get().jobNo} on the judge's verdict (${lastScore}/100)`, budget, link)
     else log('payment', 'patron', `MOCK: pays guildhalltown.eth ${eth(budget)} (escrow unreachable, browser only)`, budget)
@@ -389,7 +423,7 @@ export const useGuild = create<State>((set, get) => {
     // The rival then tries to pay itself from the same Account and is refused on-chain.
     if (get().server?.governed) {
       const name = second.agent === 'rival' ? 'raven' : second.agent
-      void treasuryBonus(name).then((b) => {
+      void treasuryBonus(name, ticket?.id ?? '').then((b) => {
         if (b?.ok) log('payment', 'treasury', `ALLOWED by the governed Account: guild master signs, judge submits, ${b.usdc} USDC bonus to ${w.ens}`, undefined, `${EXPLORER}/tx/${b.hash}`)
         return treasuryGrab()
       }).then((g) => {
@@ -491,10 +525,27 @@ export const useGuild = create<State>((set, get) => {
       if (!get().server?.escrow) return log('rent', 'you', `MOCK: fund ${a.ens} with ${eth(5)} (browser only)`, -5)
       void fundAgent(id === 'rival' ? 'raven' : id, toWei(5)).then((f) => log('rent', 'you', f ? `stake ${eth(5)} behind ${a.ens} in the escrow contract` : `MOCK: fund ${a.ens} with ${eth(5)} (browser only)`, -5, f ? `${EXPLORER}/tx/${f.hash}` : undefined))
     },
-    toggleRent: (id) => { const a = get().agents[id]; sfx.click(); patch(id, { rented: !a.rented }); log('rent', 'you', `${a.rented ? 'unlist' : 'list'} ${a.ens} for rent`) },
-    postJob: (title) => {
+    toggleRent: (id) => { const a = get().agents[id]; sfx.click(); const owner = walletAddress(); if (owner) void listForRent(id, owner, !a.rented); patch(id, { rented: !a.rented }); log('rent', 'you', `${a.rented ? 'unlist' : 'list'} ${a.ens} for rent`) },
+    ticket: null,
+    // cancel before the auction closes: the escrow refunds the whole bounty to the wallet that locked it
+    cancel: () => {
+      const t = get().ticket
+      if (!t || t.status === 'working' || cancelled) return
+      cancelled = true
+      const budget = get().budget
+      log('job', 'patron', `cancels job #${get().jobNo} before work starts`)
+      void cancelJob(t.id).then((r) => {
+        if (r?.hash) log('payment', 'escrow', `refunds ${eth(budget)} to ${r.to ? `${r.to.slice(0, 6)}…${r.to.slice(-4)}` : 'the patron'}`, -budget, `${EXPLORER}/tx/${r.hash}`)
+        else log('job', 'escrow', 'refund failed: the bounty is still held in the escrow')
+        for (const id of ['scout', 'scribe', 'rival', 'judge'] as AgentId[]) patch(id, { target: get().agents[id].home, mood: 'neutral', thought: 'Job cancelled.' })
+        set({ phase: 'idle', running: false, ticket: null, bids: [], worker: null })
+      })
+    },
+    postJob: (title, bounty, free) => {
       if (get().running) return
-      void run(title?.trim() || TOPICS[get().jobNo % TOPICS.length])
+      const st = get().server
+      const lo = st?.minBounty ? Number(BigInt(st.minBounty) / STEP) : 20, hi = st?.maxBounty ? Number(BigInt(st.maxBounty) / STEP) : 60
+      void run(title?.trim() || TOPICS[get().jobNo % TOPICS.length], Math.max(lo, Math.min(hi, Math.round(bounty ?? lo))), !!free)
     },
     tip: (id) => {
       const a = get().agents[id]

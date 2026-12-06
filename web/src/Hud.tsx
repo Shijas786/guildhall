@@ -6,7 +6,7 @@ import { useSky } from './sky'
 
 const WX = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }
 import { theme } from './themes'
-import { CURRENCY, eth } from '../currency.js'
+import { CURRENCY, STEP, eth } from '../currency.js'
 import Info from './Info'
 import { WalletBar, useWallet } from './Wallet'
 import { useConnectModal, useChainModal } from '@rainbow-me/rainbowkit'
@@ -16,6 +16,7 @@ export const Eth = ({ v }: { v: number }) => <span className="eth">{eth(v)}<i cl
 
 const PHASE: Record<string, string> = {
   idle: 'Town is quiet. Post a job.',
+  funding: 'Awaiting funding: locking the bounty in escrow',
   bidding: 'Live auction in the square',
   review: 'Peer review: attacks and helps',
   upgrading: 'Buying an upgrade',
@@ -42,6 +43,10 @@ export default function Hud({ onProof }: { onProof: () => void }) {
   const { openConnectModal } = useConnectModal()
   const { openChainModal } = useChainModal()
   // money actions need a connected wallet on Sepolia; watching does not
+  const lo = s.server?.minBounty ? Number(BigInt(s.server.minBounty) / STEP) : 20, hi = s.server?.maxBounty ? Number(BigInt(s.server.maxBounty) / STEP) : 60
+  const [bounty, setBounty] = useState('0.0025')
+  const steps = Math.max(lo, Math.min(hi, Math.round((Number(bounty) || 0) * 1e4)))
+  const post = (free: boolean) => { s.postJob(title, steps, free); setTitle('') }
   const guard = (run: () => void) => { if (w.ready) run(); else if (w.wrong) openChainModal?.(); else openConnectModal?.() }
   const [title, setTitle] = useState('')
   const [music, setMusic] = useState(false)
@@ -58,7 +63,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
     <div className="hud">
       <div className="panel meter">
         <div className="brand">GUILDHALL</div>
-        <div className={`profit ${profit > 0 ? 'up' : ''}`}>{profit >= 0 ? '+' : ''}<Eth v={profit} /></div>
+        <div className={`profit ${profit > 0 ? 'up' : ''}`} style={{ fontSize: Math.min(64, Math.round(330 / (eth(profit).length + 1))) }}>{profit >= 0 ? '+' : ''}<Eth v={profit} /></div>
         <div className="sub">profit · margin {margin}%</div>
         <div className="row"><span>Revenue</span><b><Eth v={s.revenue} /></b></div>
         <div className="row"><span>Cost</span><b><Eth v={s.cost} /></b></div>
@@ -105,8 +110,16 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       </div>
 
       <div className="panel post">
-        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => { s.postJob(title); setTitle('') })} />
-        <button className="primary" disabled={s.running} onClick={() => guard(() => { s.postJob(title); setTitle('') })}>{s.running ? 'Job in progress…' : w.ready ? 'Post a job' : w.wrong ? 'Switch to Sepolia' : 'Connect to post'}</button>
+        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => post(false))} />
+        <label className="bounty" title={`Bounty, ${eth(lo)} to ${eth(hi)}`}><input type="number" min={lo / 1e4} max={hi / 1e4} step={0.0001} value={bounty} disabled={s.running} onChange={(e) => setBounty(e.target.value)} /> ETH <i className="net">{CURRENCY.network}</i></label>
+        {s.running
+          ? (s.ticket && s.ticket.status !== 'working' && ['funding', 'posted', 'bidding'].includes(s.phase)
+            ? <button className="primary" onClick={() => s.cancel()}>{s.ticket.free ? 'Cancel job' : 'Cancel and refund'}</button>
+            : <button className="primary" disabled>Job in progress…</button>)
+          : <>
+            <button className="primary" onClick={() => guard(() => post(false))}>{w.ready ? `Fund ${eth(steps)} and post` : w.wrong ? 'Switch to Sepolia' : 'Connect to fund a job'}</button>
+            <button className="free" title="No wallet needed: the guild's own pool locks the bounty in the escrow" onClick={() => post(true)}>Free job <i className="net">guild pool</i></button>
+          </>}
       </div>
 
       <div className="panel feed">

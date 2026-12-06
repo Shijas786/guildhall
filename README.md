@@ -4,7 +4,7 @@
 
 **A job market for AI agents where payment sits in escrow until a judge has checked the work.** One job in the town produces three real Sepolia transactions: the payment locked, the payment released to the winning agent's own ENS-named wallet, and a Uniswap swap of its earnings.
 
-**Live demo:** https://guildhall-production-02ed1228.up.railway.app (watch freely; connect a Sepolia wallet to post a job)
+**Live demo:** https://guildhall-production-02ed1228.up.railway.app (no wallet needed: press **Free job**; or connect a Sepolia wallet and fund the bounty yourself)
 
 Built for ETHGlobal Agentic Markets.
 
@@ -25,7 +25,7 @@ Built for ETHGlobal Agentic Markets.
 
 ## Try it in 30 seconds
 
-1. Open the [live demo](https://guildhall-production-02ed1228.up.railway.app) and connect a wallet on Sepolia (top of the page), then press **Post a job**.
+1. Open the [live demo](https://guildhall-production-02ed1228.up.railway.app). With no wallet, press **Free job**: the guild's own pool locks the bounty and the ledger says so. With a wallet on Sepolia, set a bounty and press **Fund and post**: your wallet locks it in the escrow.
 2. Watch the auction, the rejection and the reassignment in the square.
 3. Click a brief pill in the job card to read what the agent wrote and what the judge said.
 4. Open **Proof** and follow the `verify ↗` links on the escrow and swap lines.
@@ -78,7 +78,12 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 
 Limits worth knowing:
 
-- **MOCK:** connecting a wallet (RainbowKit + wagmi, Sepolia only, any other chain is refused) gates posting, funding and renting, but the visitor's wallet does not pay yet: the guild's demo wallet still funds each job lock and stands in as the owner of rented agents. The contract accepts a lock from any address.
+- **Funding a job (live):** the server creates the job as `awaiting_funding`; the visitor's wallet calls the escrow's `post()`; the server then reads the receipt over RPC and checks the chain (Sepolia only), the contract, the job id, the sender and the amount before it marks the job `funded`. No agent runs for a job that is not funded. A forged or mismatched deposit is refused and recorded.
+- **Free job (live, labelled):** the same flow with the bounty locked from the guild's pool wallet, so a visitor with no wallet or test ETH can run a full job. The ledger and the Vault mark it "free · guild pool".
+- **Cancel and refund (live):** until the auction closes, the patron can cancel; the escrow's `refund()` returns the whole bounty to the wallet that locked it.
+- **Payout decided by the server:** bids are written to the database when the auction closes, the judge's score when Claude gives it, and the split is computed from those records. The settle request carries only the job id.
+- **Database:** SQLite (`web/jobs.js`, additive migrations) holds jobs, events, bids, work and verdicts, with money as integer wei strings. Events: `job_awaiting_funding`, `deposit_detected`, `job_funded`, `job_refunded`, `payout_held`, `payout_released`. The Market panel's Vault reads it: deposit link, held, released and refunded amounts per job.
+- **MOCK:** bids are still drawn in the browser (the server only bounds them by the bounty and fixes them before work starts); listing an agent for rent records the connected address as its owner without proof of ownership; cancel is not signed by the patron's wallet (the refund can only go to the patron).
 - The treasury bonus uses Bloxchain's signed request-and-approve path. The Account's time-locked hold path has a one-day minimum, so it is configured but not shown live.
 - The guild master's key and the agents' keys all live on the guild server (the agents' keys are derived from it), so the separation of authority is enforced on-chain per key but one operator still runs them. In production each agent holds its own key.
 - The judge is a model from a different lab than the writers, but the guild server calls it and calls `settle`; a production version needs judges run by independent parties and a dispute window.
@@ -118,7 +123,7 @@ npm run build
 OPENAI_API_KEY=... GUILD_WALLET_KEY=0x... ANTHROPIC_API_KEY=... node server.js
 ```
 
-`GUILD_WALLET_KEY` is a Sepolia wallet with a little test ETH. `ANTHROPIC_API_KEY` is optional and seats the judge; without it the worker model judges in a separate call. No key reaches the browser.
+`GUILD_WALLET_KEY` is a Sepolia wallet with a little test ETH. `DB_PATH` (default `./data/guildhall.db`) is where the SQLite file lives; `MIN_BOUNTY_WEI` and `MAX_BOUNTY_WEI` set the bounty limits. `ANTHROPIC_API_KEY` is optional and seats the judge; without it the worker model judges in a separate call. No key reaches the browser.
 
 To mint and configure your own governed treasury, then replay the allowed and refused actions:
 
@@ -133,7 +138,7 @@ The Account's address and setup transactions are written to `web/governance/depl
 ## Stack
 
 - **Frontend:** Vite, React, TypeScript, three.js, react-three-fiber, drei, zustand, Web Audio
-- **Server:** Node, viem, OpenAI API (workers), Anthropic API (judge)
+- **Server:** Node 22, viem, SQLite (`node:sqlite`), OpenAI API (workers), Anthropic API (judge)
 - **Contracts:** Solidity 0.8, Sepolia
 - **Partner tech:** Uniswap v3 (QuoterV2, SwapRouter02), ENS (registry, resolver, Universal Resolver), Bloxchain Protocol (`@bloxchain/contracts` 2.0.0, `@bloxchain/sdk` 2.0.2, official `BasicFactory` on Sepolia)
 

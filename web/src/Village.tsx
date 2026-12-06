@@ -584,7 +584,7 @@ function Flat({ p, f, children }: { p: [number, number, number]; f: number; chil
     g.current.getWorldPosition(_p)
     d.current.style.opacity = _n.dot(_p.sub(camera.position)) < 0 ? '1' : '0'
   })
-  return <group ref={g} position={p}><Html transform distanceFactor={f} zIndexRange={[5, 0]}><div ref={d} style={{ transition: 'opacity .15s' }}>{children}</div></Html></group>
+  return <group ref={g} position={p}><Html transform distanceFactor={f} zIndexRange={[5, 0]} pointerEvents="none"><div ref={d} style={{ transition: 'opacity .15s' }}>{children}</div></Html></group>
 }
 function hover(text: string) {
   return {
@@ -778,6 +778,7 @@ function SwapStall() {
   const phase = useGuild((s) => s.phase)
   return (
     <group position={[8.2, 0, 10]} rotation={[0, -0.5, 0]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('uniswap') }} {...hover('Swap stall: Uniswap')}>
+      <mesh position={[0, 1.8, 0]}><boxGeometry args={[3.6, 3.6, 3]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} /></mesh>
       <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[2.6, 1, 1]} /><Hatch c="#ffd0de" /><Line /><Crease /></mesh>
       {[-1.2, 1.2].map((x) => <mesh key={x} position={[x, 1.4, -0.4]}><boxGeometry args={[0.1, 2.8, 0.1]} /><Fill /><Line /></mesh>)}
       {[-1, -0.5, 0, 0.5, 1].map((x, i) => <mesh key={x} position={[x * 1.1, 2.75, 0.1]} rotation={[0.35, 0, 0]} castShadow><boxGeometry args={[0.55, 0.08, 1.5]} /><Fill c={i % 2 ? '#fff' : '#ff7fa8'} /><Line /></mesh>)}
@@ -792,12 +793,13 @@ function Registry() {
   const agents = useGuild((s) => s.agents)
   return (
     <group position={[-8.6, 0, 9.6]} rotation={[0, 0.5, 0]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('ens') }} {...hover('Name registry: ENS')}>
+      <mesh position={[0.8, 2, 0]}><boxGeometry args={[4.2, 4, 1.6]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} /></mesh>
       <mesh position={[0, 1.6, 0]} castShadow><boxGeometry args={[0.2, 3.2, 0.2]} /><Fill /><Line /></mesh>
       <mesh position={[0, 3.3, 0]} castShadow><sphereGeometry args={[0.22, 10, 8]} /><Fill c={CREAM} /><Line /></mesh>
       {Object.values(agents).map((a, i) => (
         <group key={a.id} position={[0.95, 2.9 - i * 0.44, 0]}>
           <mesh castShadow><boxGeometry args={[2.2, 0.36, 0.08]} /><Fill /><Line /></mesh>
-          <Flat p={[0, 0, 0.06]} f={9.5}><div className="plate flat">{a.ens}</div></Flat>
+          <Flat p={[0, 0, 0.06]} f={9.5}><div className="plate flat click" onClick={() => useGuild.getState().openInfo('ens')}>{a.ens}</div></Flat>
         </group>
       ))}
       <Html position={[0, 3.9, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign click" onClick={() => useGuild.getState().openInfo('ens')}>names · ENS</div></Html>

@@ -11,13 +11,13 @@ async function post<T>(path: string, body: unknown, ms: number): Promise<T | nul
   }
 }
 
-export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[] }
+export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[]; minBounty?: string; maxBounty?: string; judgeFee?: string; rentals?: { agent: string; owner: string }[] }
 export const status = (): Promise<Status | null> =>
   fetch(BASE + '/api/status', { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
 
 type Text = { text: string; model: string }
-export const writeBrief = (agent: string, title: string, feedback?: string) => post<Text>('/api/ai', { kind: 'brief', agent, title, feedback }, 22000)
-export const judgeBrief = (title: string, brief: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, brief }, 22000)
+export const writeBrief = (agent: string, title: string, feedback?: string, job?: string) => post<Text>('/api/ai', { kind: 'brief', agent, title, feedback, job }, 22000)
+export const judgeBrief = (title: string, brief: string, job?: string, agent?: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, brief, job, agent }, 22000)
 export const findFlaw = (title: string, brief: string) => post<Text>('/api/ai', { kind: 'attack', title, brief }, 22000)
 export const offerFix = (agent: string, title: string, brief: string) => post<Text>('/api/ai', { kind: 'help', agent, title, brief }, 22000)
 export const rule = (type: 'attack' | 'help', brief: string, claim: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, brief, claim }, 22000)
@@ -30,12 +30,21 @@ export const talk = (agent: string, text: string, facts: string, ledger: string[
 export interface SwapTx { hash: string; weth: string; usdc: string; from: string }
 export const swapTx = (amount: string) => post<SwapTx>('/api/swap', { amount }, 25000)
 
-export const lockJob = (title: string, budget: string) => post<{ id: string; hash: string; escrow: string }>('/api/escrow/lock', { title, budget }, 25000)
-export const settleJob = (id: string, worker: string, workerPay: string, judgeFee: string, rentCut: string, score: number) =>
-  post<{ hash: string; worker: string; judge: string }>('/api/escrow/settle', { id, worker, workerPay, judgeFee, rentCut, score }, 45000)
+// A job's money. The server creates the job, checks the deposit on Sepolia itself, records the bids and the judge's score,
+// and works out the payout from its own records: the browser only names the job.
+export interface JobTicket { id: string; status: string; escrow: string; budget: string; free?: boolean; hash?: string }
+export const createJob = (title: string, budget: string, patron: string | null, free: boolean) => post<JobTicket>('/api/jobs', { title, budget, patron, free }, 30000)
+export const confirmDeposit = (id: string, hash: string) => post<{ id: string; status: string; hash: string }>('/api/jobs/deposit', { id, hash }, 70000)
+export const cancelJob = (id: string) => post<{ id: string; status: string; hash?: string; to?: string }>('/api/jobs/cancel', { id }, 70000)
+export const closeBids = (id: string, bids: { agent: string; price: string; eta: number }[]) => post<{ id: string; status: string }>('/api/jobs/bids', { id, bids }, 10000)
+export interface Payout { hash: string; agent: string; worker: string; judge: string; workerPay: string; judgeFee: string; rentCut: string; owner: string | null; score: number }
+export const settleJob = (id: string) => post<Payout>('/api/jobs/settle', { id }, 70000)
+export const listForRent = (agent: string, owner: string, on: boolean) => post<{ agent: string; owner: string | null }>('/api/jobs/rent', { agent, owner, on }, 10000)
+export interface JobRow { id: string; title: string; patron: string; budget: string; free: boolean; status: string; deposit_tx: string | null; settle_tx: string | null; refund_tx: string | null; worker: string | null; worker_pay: string | null; judge_fee: string | null; rent_cut: string | null; rent_owner: string | null; margin: string | null; score: number | null; created_at: number }
+export const recentJobs = (): Promise<JobRow[]> => fetch(BASE + '/api/jobs', { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : { jobs: [] })).then((r) => r.jobs).catch(() => [])
 export const fundAgent = (agent: string, amount: string) => post<{ hash: string }>('/api/escrow/fund', { agent, amount }, 25000)
 
 // the guild treasury is a Bloxchain governed Account: the guild master signs a payout, the judge submits it, and the Account refuses anything else
 export interface Governed { ok: boolean; refusal: string | null; hash: string | null; usdc: string; account: string }
-export const treasuryBonus = (agent: string) => post<Governed>('/api/treasury/bonus', { agent }, 90000)
+export const treasuryBonus = (agent: string, job: string) => post<Governed>('/api/treasury/bonus', { agent, job }, 90000)
 export const treasuryGrab = () => post<Governed>('/api/treasury/grab', {}, 90000)

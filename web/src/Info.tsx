@@ -1,6 +1,8 @@
 import { EXPLORER, QUOTER } from './chain'
 import { useGuild, type Info as Kind } from './store'
-import { eth } from '../currency.js'
+import { eth, fmt } from '../currency.js'
+import { useEffect, useState } from 'react'
+import { recentJobs, type JobRow } from './api'
 
 const tx = (h: string) => `${EXPLORER}/tx/${h}`
 const addr = (a: string) => `${EXPLORER}/address/${a}`
@@ -59,6 +61,33 @@ const LATEST: Record<Exclude<Kind, 'market'>, (t: string, k: string) => boolean>
   ethereum: (t) => /escrow contract|releases job/.test(t),
 }
 
+const STATE: Record<string, string> = { awaiting_funding: 'awaiting funding', funded: 'funded · held', working: 'working · held', settling: 'releasing', paid: 'released', refunding: 'refunding', refunded: 'refunded', cancelled: 'cancelled' }
+const txLink = (h: string | null, label: string) => (h ? <A href={`${EXPLORER}/tx/${h}`}>{label}</A> : null)
+// The vault: every job the server holds on record, read from its database, with what the escrow holds and what it has let go.
+function Vault({ tick }: { tick: string }) {
+  const [rows, setRows] = useState<JobRow[] | null>(null)
+  useEffect(() => { void recentJobs().then(setRows) }, [tick])
+  if (!rows) return null
+  const sum = (f: (j: JobRow) => bigint) => fmt(rows.reduce((n, j) => n + f(j), 0n).toString())
+  const holds = (j: JobRow) => (['funded', 'working', 'settling', 'refunding'].includes(j.status) ? BigInt(j.budget) : 0n)
+  const out = (j: JobRow) => (j.status === 'paid' ? BigInt(j.budget) : 0n)
+  return <>
+    <h3>Vault · escrow on Sepolia</h3>
+    <p>Held now <b>{sum(holds)}</b> · released <b>{sum(out)}</b> · refunded <b>{sum((j) => (j.status === 'refunded' ? BigInt(j.budget) : 0n))}</b> <i className="net">Sepolia</i> · last {rows.length} jobs on the server's record</p>
+    {rows.length > 0 && <table>
+      <thead><tr><th>Title</th><th>Funded by</th><th>Bounty</th><th>State</th><th>Paid out</th><th>Links</th></tr></thead>
+      <tbody>{rows.map((j) => <tr key={j.id}>
+        <td>{j.title}</td>
+        <td>{j.free ? <span className="st live-ai">free · guild pool</span> : `${j.patron.slice(0, 6)}…${j.patron.slice(-4)}`}</td>
+        <td><b>{fmt(j.budget)}</b></td>
+        <td>{STATE[j.status] ?? j.status}</td>
+        <td>{j.worker_pay ? `${j.worker} ${fmt(j.worker_pay)} · judge ${fmt(j.judge_fee ?? '0')}${j.rent_cut && j.rent_cut !== '0' ? ` · owner ${fmt(j.rent_cut)}` : ''} · ${j.score}/100` : '–'}</td>
+        <td>{txLink(j.deposit_tx, 'deposit')} {txLink(j.settle_tx, 'release')} {txLink(j.refund_tx, 'refund')}</td>
+      </tr>)}</tbody>
+    </table>}
+  </>
+}
+
 export default function Info() {
   const s = useGuild()
   const k = s.info
@@ -85,6 +114,7 @@ export default function Info() {
             <thead><tr><th>Job</th><th>Title</th><th>Budget</th><th>Winner</th><th>Paid</th><th>Score</th><th></th></tr></thead>
             <tbody>{s.history.map((h) => <tr key={h.job}><td>{h.job}</td><td>{h.title}</td><td>{eth(h.budget)}</td><td>{h.winner}</td><td>{eth(h.price)}</td><td>{h.score}/100</td><td>{h.link ? <A href={h.link}>release</A> : <span className="st MOCK">MOCK</span>}</td></tr>)}</tbody>
           </table>}
+          <Vault tick={s.phase} />
         </div>
       </div>
     )
