@@ -1,7 +1,7 @@
 // The work log: every model call the server makes for an agent (with its timing, model and tokens, measured here)
 // and every town event the browser reports, kept per job in an append-only file so it survives a reload or a restart.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const DIR = process.env.DATA_DIR || join(import.meta.dirname, 'data')
@@ -11,8 +11,8 @@ const events = []
 const byId = new Map()
 let seq = 0
 
-// the file holds the same capped set as memory: it is rewritten whenever old events are dropped
-const compact = () => writeFileSync(FILE, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''))
+// the file holds the same capped set as memory: it is rewritten (to a temporary file, then swapped in) whenever old events are dropped
+const compact = () => { writeFileSync(FILE + '.tmp', events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : '')); renameSync(FILE + '.tmp', FILE) }
 const add = (e) => { events.push(e); byId.set(e.id, e); if (e.id > seq) seq = e.id }
 try {
   mkdirSync(DIR, { recursive: true })
