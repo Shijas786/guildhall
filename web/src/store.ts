@@ -80,6 +80,9 @@ interface State {
   selected: AgentId | null
   running: boolean
   boardOpen: boolean
+  info: Info | null
+  history: Past[]
+  openInfo: (k: Info | null) => void
   rentTotal: number
   works: Work[]
   server: Status | null
@@ -98,6 +101,8 @@ interface State {
   tip: (id: AgentId) => void
 }
 
+export type Info = 'market' | 'uniswap' | 'ens' | 'bloxchain' | 'ethereum'
+export interface Past { job: number; title: string; budget: number; winner: string; price: number; score: number; link?: string }
 export type Gate = 'closed' | 'checking' | 'rejected' | 'open'
 const mk = (id: AgentId, ens: string, role: string, color: string, home: [number, number], rep: number, kind: Kind = 'builder'): Agent => ({
   kind, points: 0, mult: 1, contrib: [], funded: 0, rented: false, rentIncome: 0,
@@ -394,6 +399,7 @@ export const useGuild = create<State>((set, get) => {
         log('verdict', 'treasury', `REFUSED by the governed Account: raven.guildhalltown.eth signed its own ${g.usdc} USDC payout (${g.refusal ?? 'reverted'})`, undefined, `${EXPLORER}/tx/${g.hash}`)
       })
     }
+    set((st) => ({ history: [{ job: st.jobNo, title, budget, winner: w.ens, price: second.price, score: lastScore, link: paid ? link : undefined }, ...st.history].slice(0, 20) }))
     patch(second.agent, { gold: w.gold + second.price, rep: Math.min(100, w.rep + 5), jobs: w.jobs + 1, mood: 'happy', thought: `Paid ${eth(second.price)}. Saving for an upgrade.` })
     patch('judge', { gold: get().agents.judge.gold + judgeFee, jobs: get().agents.judge.jobs + 1 })
     patch('foreman', { gold: get().agents.foreman.gold + budget - second.price - judgeFee, jobs: get().agents.foreman.jobs + 1 })
@@ -452,7 +458,7 @@ export const useGuild = create<State>((set, get) => {
       rival: mk('rival', 'raven.guildhalltown.eth', 'Rival guild', '#111111', [8.5, 6], 55, 'attacker'),
     },
     phase: 'idle', jobNo: 0, jobTitle: '', budget: 0, bids: [], worker: null,
-    boardOpen: false, rentTotal: 0, works: [], server: null, reading: null, talkLog: [], chats: {}, typing: null,
+    boardOpen: false, info: null, history: [], rentTotal: 0, works: [], server: null, reading: null, talkLog: [], chats: {}, typing: null,
     // a visitor talks to an agent: it answers from its own live record and the guild ledger
     ask: (id, text) => {
       text = text.trim().slice(0, 300)
@@ -479,6 +485,7 @@ export const useGuild = create<State>((set, get) => {
     revenue: 0, cost: 0, ledger: [], coinBurst: 0, gate: 'closed', selected: null, running: false,
     select: (id) => { sfx.click(); set({ selected: id }) },
     openBoard: (open) => { sfx.click(); set({ boardOpen: open }) },
+    openInfo: (k) => { sfx.click(); set({ info: k }) },
     setKind: (id, kind) => { sfx.click(); patch(id, { kind, thought: `Now playing as ${kind}.` }) },
     fund: (id) => { const a = get().agents[id]; sfx.coin(); patch(id, { funded: a.funded + 5 }); 
       if (!get().server?.escrow) return log('rent', 'you', `MOCK: fund ${a.ens} with ${eth(5)} (browser only)`, -5)

@@ -170,49 +170,6 @@ function Villager({ id }: { id: AgentId }) {
   )
 }
 
-const MUTTER = ['hm', 'mm-hmm', 'exactly', 'as usual', 'ooh', 'who bid?', 'cheap!', 'again?']
-const CHEER = ['paid!', 'nice', 'wow', 'legit']
-const BOO = ['ouch', 'no sources?', 'yikes']
-
-function Wanderer({ seed }: { seed: number }) {
-  const ref = useRef<THREE.Group>(null)
-  const inner = useRef<THREE.Group>(null)
-  const walk = useRef(0)
-  const step = useRef({ d: 0, side: 1 })
-  const phase = useGuild((s) => s.phase)
-  const tick = useGuild((s) => Math.floor(s.ledger.length / 2))
-  const r0 = useMemo(() => ({ a: seed * 2.399, r: 3 + ((seed * 7) % 11), sp: 0.05 + ((seed * 13) % 7) * 0.012, hair: seed % 3 === 0, dark: seed % 5 === 1 }), [seed])
-  useFrame(({ clock }, dt) => {
-    const g = ref.current
-    if (!g) return
-    const t = clock.elapsedTime * r0.sp + r0.a
-    const live = phase !== 'idle'
-    // idle: drift around the square; live: crowd both sides of the track
-    const side = seed % 2 ? 1 : -1
-    const x = live ? side * (3 + (seed % 6) * 0.75) + Math.sin(t * 3) * 0.3 : Math.cos(t) * r0.r * 0.72 + Math.sin(t * 2.3) * 1.2
-    const z = live ? theme.startZ - 1 + ((seed * 5) % 9) * 0.85 : 4 + Math.sin(t * 1.3) * r0.r * 0.6
-    const dx = x - g.position.x, dz = z - g.position.z
-    const d = Math.hypot(dx, dz)
-    const sp = d > 0.12 ? Math.min(live ? 2.4 : 0.95, d * 3) : 0
-    walk.current = THREE.MathUtils.lerp(walk.current, sp, 0.1)
-    if (sp > 0) g.rotation.y += Math.atan2(Math.sin(Math.atan2(dx, dz) - g.rotation.y), Math.cos(Math.atan2(dx, dz) - g.rotation.y)) * 0.08
-    else if (live) g.rotation.y = THREE.MathUtils.lerp(g.rotation.y, -side * Math.PI / 2, 0.1)
-    const mv = d > 0 ? walk.current * Math.min(dt, 0.05) / d : 0
-    g.position.x += dx * Math.min(1, mv)
-    g.position.z += dz * Math.min(1, mv)
-    step.current.d += walk.current * Math.min(dt, 0.05)
-    if (step.current.d > 0.4) { step.current.d = 0; step.current.side *= -1; stamp(g.position.x, g.position.z, Math.atan2(dx, dz), step.current.side, clock.elapsedTime) }
-    if (inner.current) inner.current.position.y = phase === 'paid' ? Math.abs(Math.sin(clock.elapsedTime * 7 + seed)) * 0.35 : 0
-  })
-  const words = phase === 'paid' ? CHEER : phase === 'rejected' ? BOO : MUTTER
-  const talk = (seed + tick * 3) % 9 === 0
-  return (
-    <group ref={ref} position={[Math.cos(r0.a) * r0.r, 0, 3 + Math.sin(r0.a) * r0.r * 0.6]}>
-      <group ref={inner} scale={1.2}><Person body={['#fff', '#fff', INK, '#fff', '#fff'][seed % 5]} hair={seed % 4 !== 0} walk={walk} /></group>
-      {talk && <Html position={[0, 1.5, 0]} center distanceFactor={22} zIndexRange={[9, 5]}><div className="bubble small">{words[(seed + tick) % words.length]}</div></Html>}
-    </group>
-  )
-}
 
 // each agent's stall: a desk and terminal that grows a server rack per level
 function House({ id }: { id: AgentId }) {
@@ -288,7 +245,7 @@ function Brick({ p, size, cols = 1, floors = 1, seed = 0, wall = '#fff6e6', trim
 function GuildHall() {
   const HL = useGuild((s) => s.agents.foreman.level)
   return (
-    <group position={[-10.5, 0, -1.5]} onClick={(e) => { e.stopPropagation(); sfx.bell() }} {...hover('Ring the guild hall bell')}>
+    <group position={[-10.5, 0, -1.5]} onClick={(e) => { e.stopPropagation(); sfx.bell(); useGuild.getState().openInfo('bloxchain') }} {...hover('Treasury: governed by Bloxchain')}>
       <Brick p={[0, 1.1, 0]} size={[4.4, 2.2, 3]} cols={3} seed={11} bare />
       <mesh position={[0, 2.95, 0]} rotation={[0, Math.PI / 4, 0]} scale={[1, 1, 0.72]} castShadow><coneGeometry args={[3.4, 1.5, 4]} /><Hatch c="#e8735a" /><Line /><Crease /></mesh>
       <mesh position={[0, 0.72, 1.52]}><planeGeometry args={[0.9, 1.44]} /><Fill c={INK} /></mesh>
@@ -319,7 +276,7 @@ function GuildHall() {
         <mesh position={[0, 3.85, 0.64]}><sphereGeometry args={[0.2, 12, 10]} /><Fill c="#ffc94d" /><Line /></mesh>
         <mesh position={[0, 5.2, 0]} rotation={[0, Math.PI / 4, 0]} castShadow><coneGeometry args={[1.1, 1.2, 4]} /><Hatch c="#e8735a" /><Line /><Crease /></mesh>
       </group>}
-      <Html position={[0, 0.1, 3.4]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign">guildhalltown.eth · treasury · L{HL}</div></Html>
+      <Html position={[0, 0.1, 3.4]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign click" onClick={() => useGuild.getState().openInfo('bloxchain')}>guildhalltown.eth · treasury · Bloxchain · L{HL}</div></Html>
     </group>
   )
 }
@@ -345,7 +302,7 @@ function JobBoard() {
         <mesh key={i} position={[x, y, 0.1]} rotation={[0, 0, r]}><planeGeometry args={[0.55, 0.7]} /><Fill /><Crease /></mesh>
       ))}
       <mesh ref={sheet} position={[0.3, 2.05, 0.13]} rotation={[0, 0, -0.06]}><planeGeometry args={[0.8, 1]} /><Fill c={CREAM} /><Crease /></mesh>
-      <Html position={[0, 3.9, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign hot click" onClick={() => useGuild.getState().openBoard(true)}>notice board · top agents</div></Html>
+      <Html position={[0, 3.9, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign hot click" onClick={() => useGuild.getState().openBoard(true)}>leaderboard · top agents</div></Html>
     </group>
   )
 }
@@ -772,53 +729,6 @@ function Leaves() {
 }
 
 // the town's animal agent: trots about, tails the working agent, and answers to a click
-function Pet() {
-  const ref = useRef<THREE.Group>(null)
-  const tail = useRef<THREE.Mesh>(null)
-  const legs = useRef<THREE.Group>(null)
-  const pos = useRef(new THREE.Vector3(4, 0, 8))
-  const goal = useRef(new THREE.Vector3(4, 0, 8))
-  const hop = useRef(0)
-  const [say, setSay] = useState('')
-  const sayUntil = useRef(0)
-  const now = useRef(0)
-  useFrame(({ clock }, dt) => {
-    const t = clock.elapsedTime
-    now.current = t
-    const w = useGuild.getState().worker
-    if (w && live[w]) goal.current.set(live[w].x + 1, 0, live[w].z + 0.9)
-    else if (pos.current.distanceTo(goal.current) < 0.3 && rnd(Math.floor(t)) < 0.02) goal.current.set((rnd(t) - 0.5) * 22, 0, 4 + (rnd(t + 1) - 0.5) * 14)
-    const d = goal.current.clone().sub(pos.current)
-    const moving = d.length() > 0.25
-    if (moving) { pos.current.add(d.normalize().multiplyScalar(Math.min(d.length(), dt * 3.4))); if (ref.current) ref.current.rotation.y = Math.atan2(d.x, d.z) }
-    hop.current = Math.max(0, hop.current - dt * 1.6)
-    ref.current?.position.set(pos.current.x, Math.sin(hop.current * Math.PI) * 0.9 + (moving ? Math.abs(Math.sin(t * 12)) * 0.06 : 0), pos.current.z)
-    if (tail.current) tail.current.rotation.y = Math.sin(t * (moving || hop.current ? 18 : 6)) * 0.6
-    legs.current?.children.forEach((l, i) => { l.rotation.x = moving ? Math.sin(t * 14 + (i % 2) * Math.PI) * 0.7 : 0 })
-    const ph = useGuild.getState().phase
-    if (ph === 'paid' && hop.current <= 0) hop.current = 1
-    if (ph === 'paid' && !say) { sayUntil.current = t + 2.5; setSay('woof! payday!') }
-    if (say && t > sayUntil.current) setSay('')
-  })
-  const P = () => <Hull t={0.03} c="#4a4a4a" />
-  return (
-    <group ref={ref} scale={0.55} onClick={(e) => { e.stopPropagation(); hop.current = 1; sfx.bark(); sayUntil.current = now.current + 2.4; setSay(['woof! (bid: 1 bone)', 'i audit by smell', 'good agent? me.', 'paid in biscuits'][Math.floor(Math.random() * 4)]) }}
-      {...hover('Biscuit the auditor dog: click to pet')}>
-      <mesh position={[0, 0.36, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow><capsuleGeometry args={[0.17, 0.34, 6, 14]} /><Fill /><P /></mesh>
-      <mesh position={[0, 0.36, -0.1]} rotation={[Math.PI / 2, 0, 0]}><capsuleGeometry args={[0.176, 0.08, 6, 14]} /><Fill c="#e8a35c" /></mesh>
-      <mesh position={[0, 0.62, 0.3]} castShadow><sphereGeometry args={[0.19, 16, 12]} /><Fill /><P /></mesh>
-      <mesh position={[0, 0.57, 0.47]} scale={[1, 0.8, 1]}><sphereGeometry args={[0.09, 10, 8]} /><Fill /><P /></mesh>
-      <mesh position={[0, 0.6, 0.555]}><sphereGeometry args={[0.03, 8, 6]} /><Fill c={INK} /></mesh>
-      {[-1, 1].map((s) => <mesh key={s} position={[s * 0.07, 0.67, 0.465]}><sphereGeometry args={[0.022, 6, 6]} /><Fill c={INK} /></mesh>)}
-      {[-1, 1].map((s) => <mesh key={s} position={[s * 0.15, 0.72, 0.26]} rotation={[0, 0, s * 0.5]} scale={[0.5, 1, 0.8]}><sphereGeometry args={[0.11, 10, 8]} /><Fill c="#3a3a3a" /></mesh>)}
-      <mesh position={[0, 0.5, 0.25]} rotation={[Math.PI / 2.4, 0, 0]}><torusGeometry args={[0.15, 0.025, 6, 16]} /><Fill c="#e8483a" /></mesh>
-      <group ref={legs}>{[[-0.1, 0.2], [0.1, 0.2], [-0.1, -0.2], [0.1, -0.2]].map(([x, z], i) => <group key={i} position={[x, 0.24, z]}><mesh position={[0, -0.12, 0]}><capsuleGeometry args={[0.05, 0.12, 4, 8]} /><Fill /><P /></mesh></group>)}</group>
-      <mesh ref={tail} position={[0, 0.48, -0.34]}><capsuleGeometry args={[0.04, 0.2, 4, 8]} /><Fill /><P /></mesh>
-      <Html position={[0, 1.5, 0]} center distanceFactor={22} zIndexRange={[9, 5]}>{say ? <div className="bubble small">{say}</div> : <div className="name">biscuit · auditor</div>}</Html>
-    </group>
-  )
-}
-
 const CLOSE = location.hash === '#street'
 // ?az=60 opens the town turned by that many degrees
 const AZ = (Number(new URLSearchParams(location.search).get('az')) || 0) * Math.PI / 180
@@ -867,12 +777,12 @@ function Block({ b }: { b: (typeof BLOCKS)[number] }) {
 function SwapStall() {
   const phase = useGuild((s) => s.phase)
   return (
-    <group position={[8.2, 0, 10]} rotation={[0, -0.5, 0]}>
+    <group position={[8.2, 0, 10]} rotation={[0, -0.5, 0]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('uniswap') }} {...hover('Swap stall: Uniswap')}>
       <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[2.6, 1, 1]} /><Hatch c="#ffd0de" /><Line /><Crease /></mesh>
       {[-1.2, 1.2].map((x) => <mesh key={x} position={[x, 1.4, -0.4]}><boxGeometry args={[0.1, 2.8, 0.1]} /><Fill /><Line /></mesh>)}
       {[-1, -0.5, 0, 0.5, 1].map((x, i) => <mesh key={x} position={[x * 1.1, 2.75, 0.1]} rotation={[0.35, 0, 0]} castShadow><boxGeometry args={[0.55, 0.08, 1.5]} /><Fill c={i % 2 ? '#fff' : '#ff7fa8'} /><Line /></mesh>)}
       {[-0.7, 0, 0.7].map((x, i) => <mesh key={x} position={[x, 1.1 + i * 0.03, 0.1]} castShadow><cylinderGeometry args={[0.22, 0.22, 0.2 + i * 0.1, 14]} /><Fill c={i === 1 ? CREAM : '#fff'} /><Line /></mesh>)}
-      <Html position={[0, 3.7, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className={`tag sign ${phase === 'upgrading' ? 'hot' : ''}`}>swap · Uniswap v3</div></Html>
+      <Html position={[0, 3.7, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className={`tag sign click ${phase === 'upgrading' ? 'hot' : ''}`} onClick={() => useGuild.getState().openInfo('uniswap')}>swap · Uniswap v3</div></Html>
     </group>
   )
 }
@@ -881,7 +791,7 @@ function SwapStall() {
 function Registry() {
   const agents = useGuild((s) => s.agents)
   return (
-    <group position={[-8.6, 0, 9.6]} rotation={[0, 0.5, 0]}>
+    <group position={[-8.6, 0, 9.6]} rotation={[0, 0.5, 0]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('ens') }} {...hover('Name registry: ENS')}>
       <mesh position={[0, 1.6, 0]} castShadow><boxGeometry args={[0.2, 3.2, 0.2]} /><Fill /><Line /></mesh>
       <mesh position={[0, 3.3, 0]} castShadow><sphereGeometry args={[0.22, 10, 8]} /><Fill c={CREAM} /><Line /></mesh>
       {Object.values(agents).map((a, i) => (
@@ -890,7 +800,7 @@ function Registry() {
           <Flat p={[0, 0, 0.06]} f={9.5}><div className="plate flat">{a.ens}</div></Flat>
         </group>
       ))}
-      <Html position={[0, 3.9, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign">names · ENS</div></Html>
+      <Html position={[0, 3.9, 0]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign click" onClick={() => useGuild.getState().openInfo('ens')}>names · ENS</div></Html>
     </group>
   )
 }
@@ -902,11 +812,11 @@ function Ticker() {
   const budget = useGuild((s) => s.budget)
   const best = bids.length ? Math.min(...bids.map((b) => b.price)) : null
   return (
-    <group position={[5.6, 0, -3.4]} rotation={[0, -0.25, 0]}>
+    <group position={[5.6, 0, -3.4]} rotation={[0, -0.25, 0]} onClick={(e) => { e.stopPropagation(); useGuild.getState().openInfo('market') }} {...hover('Open the market')}>
       {[-1.9, 1.9].map((x) => <mesh key={x} position={[x, 1.2, 0]} castShadow><boxGeometry args={[0.2, 2.4, 0.2]} /><Fill /><Line /></mesh>)}
       <mesh position={[0, 2.6, 0]} castShadow><boxGeometry args={[4.6, 2.2, 0.2]} /><Fill c={INK} /><Line /></mesh>
       <Flat p={[0, 2.6, 0.12]} f={8}>
-        <div className="ticker flat">
+        <div className="ticker flat click" onClick={() => useGuild.getState().openInfo('market')}>
           <b>{best ? `BEST BID ${eth(best)}` : 'MARKET OPEN'}</b>
           <span>{budget ? `budget ${eth(budget)} · Sepolia` : 'waiting for a job'}</span>
           <i>{(['scout', 'scribe', 'rival'] as AgentId[]).map((id) => `${agents[id].ens.split('.')[0]} ${eth(agents[id].gold).replace(' ETH', '')}`).join(' · ')}</i>
@@ -1016,9 +926,7 @@ export default function Village() {
       <GuildHall />
       {(['scout', 'scribe', 'rival'] as AgentId[]).map((id) => <House key={id} id={id} />)}
       {(['foreman', 'scout', 'scribe', 'judge', 'rival'] as AgentId[]).map((id) => <Villager key={id} id={id} />)}
-      {Array.from({ length: 16 }, (_, i) => <Wanderer key={i} seed={i + 1} />)}
       <theme.Scene />
-      <Pet />
       <Pigeons />
       <Cat seed={0} coat="#fff" />
       <Cat seed={1} coat="#3a3a3a" />
