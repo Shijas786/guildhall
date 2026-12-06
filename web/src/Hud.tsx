@@ -1,6 +1,10 @@
 import { ensLink, ensRecord, type EnsRecord } from './chain'
 import { useEffect, useState } from 'react'
-import { RULES, STAGES, useGuild, type Kind } from './store'
+import { NOUN, RULES, STAGES, useGuild, type Kind, type Work as Piece } from './store'
+import type { JobType } from './api'
+import { useDeployContract, usePublicClient } from 'wagmi'
+import type { Abi } from 'viem'
+import { EXPLORER } from './chain'
 import { toggleMusic } from './sound'
 import { useSky } from './sky'
 
@@ -10,7 +14,7 @@ import { CURRENCY, STEP, eth } from '../currency.js'
 import Info from './Info'
 import Work, { useWork } from './Work'
 import { currentJob } from './api'
-import { WalletBar, useWallet } from './Wallet'
+import { ALLOWED, WalletBar, useWallet } from './Wallet'
 import { useConnectModal, useChainModal } from '@rainbow-me/rainbowkit'
 
 // every amount on screen goes through this: the real ETH value with its network tag
@@ -23,6 +27,72 @@ const PHASE: Record<string, string> = {
   review: 'Peer review: attacks and helps',
   upgrading: 'Buying an upgrade',
   ...theme.text,
+}
+
+const TYPES: { id: JobType; label: string; hint: string }[] = [
+  { id: 'brief', label: 'Brief', hint: 'Describe a research brief…' },
+  { id: 'website', label: 'Website', hint: 'Describe a website, e.g. landing page for a bike shop…' },
+  { id: 'code', label: 'Code', hint: 'Describe a script or a contract, e.g. tip jar contract…' },
+  { id: 'logo', label: 'Logo', hint: 'Describe a logo, e.g. logo for a coffee roastery…' },
+]
+
+// A compiled contract goes to Sepolia from the visitor's own wallet: the wallet signs, the server never holds a key for it.
+function Deploy({ w, guard }: { w: Piece; guard: (run: () => void) => void }) {
+  const done = useGuild((s) => s.deployed)
+  const { deployContractAsync } = useDeployContract()
+  const chain = usePublicClient({ chainId: ALLOWED[0] })
+  const [state, setState] = useState<'idle' | 'sign' | 'mining'>('idle')
+  const [err, setErr] = useState('')
+  if (w.deployed) return (
+    <div className="deployed">
+      <b>{w.name} is live on Sepolia</b>
+      <div><code>{w.deployed.address}</code></div>
+      <a href={`${EXPLORER}/address/${w.deployed.address}`} target="_blank" rel="noreferrer">contract on Etherscan ↗</a> · <a href={`${EXPLORER}/tx/${w.deployed.tx}`} target="_blank" rel="noreferrer">deploy tx ↗</a>
+    </div>
+  )
+  const go = async () => {
+    setErr(''); setState('sign')
+    try {
+      const tx = await deployContractAsync({ abi: w.abi as Abi, bytecode: w.bytecode!, chainId: ALLOWED[0] })
+      setState('mining')
+      const r = await chain!.waitForTransactionReceipt({ hash: tx })
+      if (r.status !== 'success' || !r.contractAddress) throw new Error('the deploy transaction reverted')
+      done(w.id, { address: r.contractAddress, tx, by: r.from })
+    } catch (e) { setErr((e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'deploy failed') }
+    setState('idle')
+  }
+  return (
+    <div className="deployed">
+      <button className="primary" disabled={state !== 'idle'} onClick={() => guard(() => void go())}>{state === 'sign' ? 'Confirm in your wallet…' : state === 'mining' ? 'Waiting for Sepolia…' : `Deploy ${w.name} to Sepolia from your wallet`}</button>
+      <div className="by">Your wallet signs and pays the gas. The guild never sees a key.</div>
+      {err && <div className="err">{err}</div>}
+    </div>
+  )
+}
+
+// One piece of agent work. Whatever an agent wrote is shown as escaped text; a website also runs in a locked-down frame
+// (no scripts, no forms, no access to this page) so the visitor can see it without trusting it.
+function Reader({ w, guard }: { w: Piece; guard: (run: () => void) => void }) {
+  const [tab, setTab] = useState<'preview' | 'code'>('preview')
+  const type = w.type ?? 'brief'
+  return <>
+    {type === 'website' && <>
+      <div className="tabs"><button className={tab === 'preview' ? 'on' : ''} onClick={() => setTab('preview')}>Live preview</button><button className={tab === 'code' ? 'on' : ''} onClick={() => setTab('code')}>Code</button></div>
+      {tab === 'preview' ? <iframe className="site" title={`${w.agent}'s website`} sandbox="" referrerPolicy="no-referrer" srcDoc={w.brief} /> : <pre className="code">{w.brief}</pre>}
+    </>}
+    {type === 'code' && <>
+      <div className="by">{w.lang === 'solidity' ? `Solidity contract ${w.name ?? ''}` : 'JavaScript, run by the guild server in a sandbox'}</div>
+      <pre className="code">{w.brief}</pre>
+      <div className="by"><b>{w.lang === 'solidity' ? 'Compiler output' : 'Test output'}</b> · {w.ok ? 'passed' : 'failed'}</div>
+      <pre className={w.ok ? 'code out ok' : 'code out no'}>{w.output || '(no output)'}</pre>
+      {w.lang === 'solidity' && w.ok && w.bytecode && w.abi && <Deploy w={w} guard={guard} />}
+    </>}
+    {type === 'logo' && <>
+      {w.image ? <img className="logo" src={w.image} alt={`Logo for ${w.title}`} /> : <div className="err">no image came back</div>}
+      <div className="by">prompt: {w.brief}</div>
+    </>}
+    {type === 'brief' && <pre>{w.brief}</pre>}
+  </>
 }
 
 // what the chain says about this name, read live from ENS on Sepolia
@@ -49,9 +119,10 @@ export default function Hud({ onProof }: { onProof: () => void }) {
   const lo = s.server?.minBounty ? Number(BigInt(s.server.minBounty) / STEP) : 20, hi = s.server?.maxBounty ? Number(BigInt(s.server.maxBounty) / STEP) : 60
   const [bounty, setBounty] = useState('0.0025')
   const steps = Math.max(lo, Math.min(hi, Math.round((Number(bounty) || 0) * 1e4)))
-  const post = (free: boolean) => { s.postJob(title, steps, free); setTitle('') }
+  const post = (free: boolean) => { s.postJob(title, steps, free, type); setTitle('') }
   const guard = (run: () => void) => { if (w.ready) run(); else if (w.wrong) openChainModal?.(); else openConnectModal?.() }
   const [title, setTitle] = useState('')
+  const [type, setType] = useState<JobType>('brief')
   const [music, setMusic] = useState(false)
   const [tab, setTab] = useState<'talk' | 'ledger'>('talk')
   const [msg, setMsg] = useState('')
@@ -82,7 +153,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         {s.works.filter((w) => w.job === s.jobNo).length > 0 && (
           <div className="works">{s.works.filter((w) => w.job === s.jobNo).reverse().map((w) => (
             <button key={w.id} className={w.passed ? 'work ok' : 'work no'} onClick={() => s.read(w)}>
-              {w.agent.split('.')[0]}'s brief · <b>{w.score}/100</b> {w.passed ? '✓' : '✗'} · read
+              {w.agent.split('.')[0]}'s {NOUN[w.type ?? 'brief']} · <b>{w.score}/100</b> {w.passed ? '✓' : '✗'} · {w.deployed ? 'deployed' : 'open'}
             </button>
           ))}</div>
         )}
@@ -115,7 +186,8 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       </div>
 
       <div className="panel post">
-        <input value={title} maxLength={80} placeholder="Describe a research brief…" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => post(false))} />
+        <div className="kinds types">{TYPES.filter((t) => t.id === 'brief' || !s.server || s.server.kinds?.includes(t.id)).map((t) => <button key={t.id} className={type === t.id ? 'on' : ''} disabled={s.running} onClick={() => setType(t.id)}>{t.label}</button>)}</div>
+        <input value={title} maxLength={80} placeholder={TYPES.find((t) => t.id === type)!.hint} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !s.running && guard(() => post(false))} />
         <label className="bounty" title={`Bounty, ${eth(lo)} to ${eth(hi)}`}><input type="number" min={lo / 1e4} max={hi / 1e4} step={0.0001} value={bounty} disabled={s.running} onChange={(e) => setBounty(e.target.value)} /> ETH <i className="net">{CURRENCY.network}</i></label>
         {s.running
           ? (s.ticket && s.ticket.status !== 'working' && ['funding', 'posted', 'bidding'].includes(s.phase)
@@ -148,11 +220,11 @@ export default function Hud({ onProof }: { onProof: () => void }) {
 
       {s.reading && (
         <div className="proof" onClick={() => s.read(null)}>
-          <div className="sheet brief" onClick={(e) => e.stopPropagation()}>
+          <div className={`sheet brief ${s.reading.type ?? ''}`} onClick={(e) => e.stopPropagation()}>
             <button className="x" onClick={() => s.read(null)}>×</button>
             <h2>“{s.reading.title}”</h2>
-            <p className="by">written by <b>{s.reading.agent}</b> · job #{s.reading.job} · <span className="st live-ai">live AI · {s.reading.model}</span></p>
-            <pre>{s.reading.brief}</pre>
+            <p className="by">made by <b>{s.reading.agent}</b> · job #{s.reading.job} · <span className="st live-ai">live AI · {s.reading.model}</span></p>
+            <Reader key={s.reading.id} w={s.reading} guard={guard} />
             <div className={s.reading.passed ? 'verdict ok' : 'verdict no'}>
               <b>judge.guildhalltown.eth: {s.reading.passed ? 'VERIFIED' : 'REJECTED'} · {s.reading.score}/100</b>
               <div>{s.reading.reason}</div>
