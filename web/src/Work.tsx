@@ -77,13 +77,13 @@ export default function Work() {
   const job = agent ? undefined : at?.job ?? jobs?.[0]?.job
   const live = currentJob()
 
-  useEffect(() => { let on = true; const load = () => workJobs().then((j) => on && setJobs(j)); load(); const i = setInterval(load, 4000); return () => { on = false; clearInterval(i) } }, [])
+  useEffect(() => { let on = true; const load = () => workJobs().then((j) => on && setJobs((p) => j ?? p ?? null)); load(); const i = setInterval(load, 4000); return () => { on = false; clearInterval(i) } }, [])
   useEffect(() => {
     const q = agent ? { agent } : job ? { job } : null
     setEvents(undefined); setOnly(null)
     if (!q) return
     let on = true
-    const load = () => workOf(q).then((e) => on && setEvents(e))
+    const load = () => workOf(q).then((e) => on && setEvents((p) => e ?? p ?? null))
     load(); const i = setInterval(load, 2500)
     return () => { on = false; clearInterval(i) }
   }, [agent, job])
@@ -92,6 +92,8 @@ export default function Work() {
   const titles = useMemo(() => new Map((jobs ?? []).map((j) => [j.job, j.title])), [jobs])
   const list = events ?? []
   const shown = list.filter((e) => (filter === 'all' || GROUP[e.kind] === filter) && (!only || e.agent === only))
+  // a job is over once nothing has been recorded for it for a while; until then a missing brief is not yet a fact
+  const over = !!meta && (job !== live || Date.now() - meta.t1 > 20000)
   const calls = list.filter((e) => e.source === 'server')
   const mine = agent ? list.filter((e) => e.agent === agent) : []
   const aiMine = mine.filter((e) => e.source === 'server' && !e.error)
@@ -121,12 +123,12 @@ export default function Work() {
               ))}
             </div>
             <div className="wk-body">
-              {job && meta && <>
+              {job && meta && events && <>
                 <h3>“{meta.title || 'Untitled job'}”</h3>
                 <div className="wk-sub">started {new Date(meta.t0).toLocaleString()} · ran {secs(meta.t1 - meta.t0)} · {list.length} events · {calls.length} model calls · {sum(calls, (e) => (e.tin ?? 0) + (e.tout ?? 0))} tokens · job id {job}</div>
                 <div className="wk-agents">
                   {AGENTS.map((a) => {
-                    const m = list.filter((e) => e.agent === a), ai = m.filter((e) => e.source === 'server'), why = gap(a, m)
+                    const m = list.filter((e) => e.agent === a), ai = m.filter((e) => e.source === 'server'), why = over ? gap(a, m) : ''
                     return (
                       <button key={a} className={`${only === a ? 'on' : ''} ${m.length === 0 ? 'zero' : ''}`} onClick={() => setOnly(only === a ? null : a)}>
                         <b>{NAME[a]}</b>
