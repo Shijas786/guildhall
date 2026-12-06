@@ -149,8 +149,23 @@ function reported(b) {
   const hash = TXLINK.exec(String(b.link ?? ''))?.[1]
   const amount = /^-?\d{1,30}$/.test(String(b.amount ?? '')) ? String(b.amount) : undefined
   const ev = worklog.record({ job, source: 'browser', kind: b.kind, agent: worklog.who(b.actor), text, amount, title: b.kind === 'job' ? clip(b.title, 120) || undefined : undefined, mock: /^MOCK\b/.test(text) || undefined, tx: hash, chain: hash ? 'checking' : undefined })
-  if (hash) void pub.waitForTransactionReceipt({ hash, timeout: 90000 }).then((r) => worklog.update(ev.id, { chain: r.status === 'success' ? 'confirmed' : 'reverted', block: Number(r.blockNumber) }), () => worklog.update(ev.id, { chain: 'not found' }))
+  if (hash) void receipt(hash).then((p) => worklog.update(ev.id, p))
   return { id: ev.id }
+}
+// one lookup per transaction hash, shared by every entry that links it, and at most 20 lookups waiting at once
+const receipts = new Map()
+let watching = 0
+function receipt(hash) {
+  let r = receipts.get(hash)
+  if (r) return r
+  if (watching >= 20) return Promise.resolve({ chain: 'unchecked' })
+  watching++
+  r = pub.waitForTransactionReceipt({ hash, timeout: 90000 })
+    .then((x) => ({ chain: x.status === 'success' ? 'confirmed' : 'reverted', block: Number(x.blockNumber) }), () => { receipts.delete(hash); return { chain: 'not found' } })
+    .finally(() => watching--)
+  receipts.set(hash, r)
+  if (receipts.size > 2000) receipts.delete(receipts.keys().next().value)
+  return r
 }
 
 // ---- the upgrade swap: a real exactInputSingle on Uniswap v3, signed by the guild treasury

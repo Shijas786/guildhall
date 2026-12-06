@@ -1,8 +1,7 @@
 // The work log: every model call the server makes for an agent (with its timing, model and tokens, measured here)
 // and every town event the browser reports, kept per job in an append-only file so it survives a reload or a restart.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFile } from 'node:fs/promises'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const DIR = process.env.DATA_DIR || join(import.meta.dirname, 'data')
@@ -12,6 +11,8 @@ const events = []
 const byId = new Map()
 let seq = 0
 
+// the file holds the same capped set as memory: it is rewritten whenever old events are dropped
+const compact = () => writeFileSync(FILE, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''))
 const add = (e) => { events.push(e); byId.set(e.id, e); if (e.id > seq) seq = e.id }
 try {
   mkdirSync(DIR, { recursive: true })
@@ -21,10 +22,10 @@ try {
       try { const e = JSON.parse(line); if (e.u) Object.assign(byId.get(e.u) ?? {}, e.p); else add(e) } catch { /* a torn last line is skipped */ }
     }
     if (events.length > MAX) { for (const e of events.splice(0, events.length - MAX)) byId.delete(e.id) }
-    writeFileSync(FILE, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''))
+    compact()
   }
 } catch (e) { console.error('worklog', e.message) }
-const save = (o) => void appendFile(FILE, JSON.stringify(o) + '\n').catch((e) => console.error('worklog', e.message))
+const save = (o) => { try { appendFileSync(FILE, JSON.stringify(o) + '\n') } catch (e) { console.error('worklog', e.message) } }
 
 // one name per agent, whatever the caller calls it
 export const who = (x) => {
@@ -38,7 +39,10 @@ export const jobKey = (x) => (/^[a-z0-9-]{6,40}$/.test(String(x ?? '')) ? String
 export function record(e) {
   const ev = { id: ++seq, t: Date.now(), ...e }
   add(ev); save(ev)
-  if (events.length > MAX * 1.2) { for (const old of events.splice(0, events.length - MAX)) byId.delete(old.id) }
+  if (events.length > MAX * 1.2) {
+    for (const old of events.splice(0, events.length - MAX)) byId.delete(old.id)
+    try { compact() } catch (e) { console.error('worklog', e.message) }
+  }
   return ev
 }
 export function update(id, p) {

@@ -136,10 +136,11 @@ let seq = 0
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const useGuild = create<State>((set, get) => {
-  const log = (kind: LedgerEvent['kind'], actor: string, text: string, amount?: number, link?: string) => {
-    // the server keeps the same event in the job's work log; attacks and fixes written by the model are already recorded there
-    const job = actor === 'you' || actor === 'visitor' ? '' : currentJob()
-    if (job && !((kind === 'attack' || kind === 'help') && get().server?.ai)) reportEvent({ job, kind, actor, text, amount: amount === undefined ? undefined : toWei(amount), link, title: kind === 'job' ? get().jobTitle : undefined })
+  // the server keeps the same event in the job's work log. o.recorded: the model wrote this claim and the server already holds it;
+  // o.scripted: the model did not answer and the town used a scripted line; o.job: the job it belongs to when that is no longer the current one
+  const log = (kind: LedgerEvent['kind'], actor: string, text: string, amount?: number, link?: string, o: { job?: string; recorded?: boolean; scripted?: boolean } = {}) => {
+    const job = actor === 'you' || actor === 'visitor' ? '' : o.job ?? currentJob()
+    if (job && !o.recorded) reportEvent({ job, kind, actor, text: o.scripted ? `MOCK (scripted, the model did not answer): ${text}` : text, amount: amount === undefined ? undefined : toWei(amount), link, title: kind === 'job' ? get().jobTitle : undefined })
     set((s) => ({ ledger: [{ id: ++seq, t: Date.now(), job: s.jobNo, kind, actor, text, amount: amount === undefined ? undefined : toWei(amount), link, real: !!link }, ...s.ledger].slice(0, 200) }))
   }
   const patch = (id: AgentId, p: Partial<Agent>) =>
@@ -338,7 +339,7 @@ export const useGuild = create<State>((set, get) => {
         // an honest attacker that finds nothing does not attack: no claim, no points either way
         if (flaw && /\bno\b[^.]*\bflaws?\b/i.test(flaw.text)) {
           quip(id, `You read ${short(second.agent)}'s verified brief looking for a flaw to attack and found none worth the risk of losing ${-RULES.attacker.lose} points.`, 'Nothing to attack. This time.', 2600)
-          log('attack', a.ens, `reads ${builder.ens}'s brief and raises no attack`)
+          log('attack', a.ens, `reads ${builder.ens}'s brief and raises no attack`, undefined, undefined, { recorded: true })
           await wait(2200)
           continue
         }
@@ -346,7 +347,7 @@ export const useGuild = create<State>((set, get) => {
         patch(id, { target: [theme.goal[0] + 1.6, theme.goal[1] - 2.2], speed: 2.6, mood: 'neutral', thought: `Attacking ${builder.ens}'s work` })
         say(id, `Flaw: ${claim}!`, flaw ? 4200 : 2600); note(id, `Flaw: ${claim}!`, !!flaw); sfx.taunt()
         setTimeout(() => quip(second.agent, `${short(id)} just attacked your verified brief, claiming: ${claim}. Defend your work.`, 'My sources hold.', 2400), 1100)
-        log('attack', a.ens, `attacks ${builder.ens}: ${claim}`)
+        log('attack', a.ens, `attacks ${builder.ens}: ${claim}`, undefined, undefined, flaw ? { recorded: true } : { scripted: true })
         await wait(2300)
         say('judge', 'Checking that claim...', 1500)
         const [r1] = await Promise.all([flaw ? rule('attack', lastBrief, claim, persona(id)) : null, wait(1500)])
@@ -364,7 +365,7 @@ export const useGuild = create<State>((set, get) => {
         const fix = idea ? idea.text.replace(/[.!]+$/, '') : HELPS[Math.floor(Math.random() * HELPS.length)]
         patch(id, { target: [theme.goal[0] - 1.6, theme.goal[1] - 2.2], speed: 2.6, mood: 'neutral', thought: `Helping ${builder.ens}` })
         say(id, `Here: ${fix}.`, idea ? 4200 : 2600); note(id, `Here: ${fix}.`, !!idea); sfx.bid()
-        log('help', a.ens, `offers ${builder.ens} ${fix}`)
+        log('help', a.ens, `offers ${builder.ens} ${fix}`, undefined, undefined, idea ? { recorded: true } : { scripted: true })
         await wait(2300)
         say('judge', 'Does it improve the work?', 1500)
         const [r2] = await Promise.all([idea ? rule('help', lastBrief, fix, persona(id)) : null, wait(1500)])
@@ -396,14 +397,15 @@ export const useGuild = create<State>((set, get) => {
     // The rival then tries to pay itself from the same Account and is refused on-chain.
     if (get().server?.governed) {
       const name = second.agent === 'rival' ? 'raven' : second.agent
+      const job = currentJob()
       void treasuryBonus(name).then((b) => {
-        if (b?.ok) log('payment', 'treasury', `ALLOWED by the governed Account: guild master signs, judge submits, ${b.usdc} USDC bonus to ${w.ens}`, undefined, `${EXPLORER}/tx/${b.hash}`)
+        if (b?.ok) log('payment', 'treasury', `ALLOWED by the governed Account: guild master signs, judge submits, ${b.usdc} USDC bonus to ${w.ens}`, undefined, `${EXPLORER}/tx/${b.hash}`, { job })
         return treasuryGrab()
       }).then((g) => {
         if (!g || g.ok || !g.hash) return
         quip('rival', `You signed your own ${g.usdc} USDC payout from the guild treasury and the governed Account refused it on-chain (${g.refusal ?? 'reverted'}): only the guild master may sign and the judge submit.`, 'The treasury refused me!', 3200)
         setTimeout(() => quip('foreman', `raven just tried to pay itself ${g.usdc} USDC from the guild treasury and the governed Account refused it on-chain.`, 'Two keys, raven. Not yours.', 2800), 2600)
-        log('verdict', 'treasury', `REFUSED by the governed Account: raven.guildhalltown.eth signed its own ${g.usdc} USDC payout (${g.refusal ?? 'reverted'})`, undefined, `${EXPLORER}/tx/${g.hash}`)
+        log('verdict', 'treasury', `REFUSED by the governed Account: raven.guildhalltown.eth signed its own ${g.usdc} USDC payout (${g.refusal ?? 'reverted'})`, undefined, `${EXPLORER}/tx/${g.hash}`, { job })
       })
     }
     set((st) => ({ history: [{ job: st.jobNo, title, budget, winner: w.ens, price: second.price, score: lastScore, link: paid ? link : undefined }, ...st.history].slice(0, 20) }))

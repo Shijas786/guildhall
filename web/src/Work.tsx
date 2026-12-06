@@ -58,7 +58,7 @@ function Row({ e, t0, jobTitle, onJob }: { e: WorkEvent; t0?: number; jobTitle?:
           {e.model && <span>{e.model}</span>}
           {e.ms !== undefined && <span>{secs(e.ms)}</span>}
           {server && (e.tin || e.tout) ? <span>{e.tin} in / {e.tout} out tokens</span> : null}
-          {e.tx && <a href={`https://sepolia.etherscan.io/tx/${e.tx}`} target="_blank" rel="noreferrer" className={`st ${e.chain === 'confirmed' ? 'on-chain' : e.chain === 'checking' ? '' : 'MOCK'}`}>{e.chain === 'confirmed' ? `confirmed on Sepolia, block ${e.block}` : e.chain === 'reverted' ? `reverted on Sepolia, block ${e.block}` : e.chain === 'checking' ? 'checking Sepolia…' : 'not found on Sepolia'} ↗</a>}
+          {e.tx && <a href={`https://sepolia.etherscan.io/tx/${e.tx}`} target="_blank" rel="noreferrer" title="The server looked this transaction up on Sepolia. It did not compare its amount or recipient with this entry: open it to check." className={`st ${e.chain === 'confirmed' ? 'on-chain' : e.chain === 'checking' ? '' : 'MOCK'}`}>{e.chain === 'confirmed' ? `confirmed on Sepolia, block ${e.block}` : e.chain === 'reverted' ? `reverted on Sepolia, block ${e.block}` : e.chain === 'checking' ? 'checking Sepolia…' : e.chain === 'unchecked' ? 'not checked on Sepolia' : 'not found on Sepolia'} ↗</a>}
           {e.asked && <button className="wk-ask" onClick={() => setAsked(!asked)}>{asked ? 'hide the request' : 'what it was asked'}</button>}
         </div>
         {asked && e.asked && <pre className="asked">{e.asked}</pre>}
