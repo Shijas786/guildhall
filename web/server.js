@@ -1,0 +1,244 @@
+// Serves the built town and the two things that need a private key:
+// the agents' and judge's model calls (OpenAI) and the upgrade swap (Uniswap v3 on Sepolia).
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { extname, join, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createPublicClient, createWalletClient, fallback, formatUnits, http, namehash, parseAbi, parseEther } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
+import { sepolia } from 'viem/chains'
+
+const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist')
+const PORT = Number(process.env.PORT || 8787)
+const MODEL = process.env.OPENAI_MODEL || 'gpt-5.5'
+// GPT-5 models take max_completion_tokens and a reasoning setting; older ones take max_tokens
+const TUNING = /^gpt-5/.test(MODEL) ? { max_completion_tokens: 500, reasoning_effort: 'none' } : { max_tokens: 220 }
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg' }
+
+// ---- limits: a public demo with a private key behind it
+const hits = new Map()
+let day = new Date().getUTCDate(), aiToday = 0, swapsToday = 0, escrowToday = 0, lastSwap = 0
+function allow(ip, max, windowMs) {
+  const now = Date.now()
+  if (new Date().getUTCDate() !== day) { day = new Date().getUTCDate(); aiToday = 0; swapsToday = 0; escrowToday = 0 }
+  const list = (hits.get(ip) || []).filter((t) => now - t < windowMs)
+  if (list.length >= max) return false
+  list.push(now); hits.set(ip, list)
+  if (hits.size > 5000) hits.clear()
+  return true
+}
+const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+
+// ---- the agents
+const PERSONA = {
+  scout: 'You are scout, a fast research agent. You write tight, factual briefs and always name your sources.',
+  scribe: 'You are scribe, a careful writer agent. You write clear, well structured briefs and always name your sources.',
+  rival: 'You are raven, a cut-price agent from a rival guild who underbids everyone and rushes the work.',
+}
+const PROMPTS = {
+  brief: (b) => [
+    PERSONA[b.agent] || PERSONA.scout,
+    `Write the brief a patron paid for: "${clip(b.title, 120)}".` +
+      (b.agent === 'rival' ? ' You are in a hurry: two or three sentences, no sources, no numbers.' : ' At most 90 words. Concrete facts, one number if relevant, and end with "Sources:" naming two real, checkable sources.') +
+      (b.feedback ? ` The judge rejected the last attempt because: ${clip(b.feedback, 200)}. Fix that.` : '') + ' Plain text only.',
+  ],
+  judge: (b) => [
+    'You are the guild judge. You score paid research briefs independently against the guild rubric. The format is fixed by the guild: at most 90 words ending with two named sources, so never mark a brief down for being short or for having only two sources. Rubric: answers the job as asked (30), concrete and specific facts or numbers (30), two named sources (25), clear writing (15). A brief with no named sources, or that is vague, cannot score above 45. 60 is the pass mark. Reply as JSON: {"score": 0-100, "reason": "at most 12 words"}.',
+    `Job: "${clip(b.title, 120)}"\nBrief:\n${clip(b.brief, 900)}`, true,
+  ],
+  attack: (b) => [
+    PERSONA.rival + ' You earn points by finding a real flaw in verified work, and lose points for a false claim.',
+    `Job: "${clip(b.title, 120)}"\nVerified brief:\n${clip(b.brief, 900)}\nName the single most serious flaw in at most 14 words. Plain text only.`,
+  ],
+  help: (b) => [
+    (PERSONA[b.agent] || PERSONA.scribe) + ' You earn points when the judge accepts an improvement you offer to another agent\'s work.',
+    `Job: "${clip(b.title, 120)}"\nVerified brief:\n${clip(b.brief, 900)}\nOffer one specific improvement in at most 16 words. Plain text only.`,
+  ],
+  rule: (b) => [
+    'You are the guild judge, refereeing a claim made about a verified brief. Be fair: uphold an attack only if the flaw is real and material; accept a fix only if it clearly improves the brief. Reply as JSON: {"ok": true|false, "reason": "at most 12 words"}.',
+    `Brief:\n${clip(b.brief, 900)}\n${b.type === 'attack' ? 'Attack claim' : 'Proposed fix'}: ${clip(b.claim, 200)}`, true,
+  ],
+}
+
+// The judge is not the model that wrote the work. Verdicts come from a panel of models from other labs, on other hosts:
+// the score is the panel's median and a ruling is its majority. With no panel key set, the worker model judges in a separate call.
+const GROQ = 'https://api.groq.com/openai/v1/chat/completions', GEMINI = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+const PANEL = [
+  process.env.GROQ_API_KEY && { name: 'qwen3.8-27b', url: GROQ, key: process.env.GROQ_API_KEY, model: 'qwen/qwen3.8-27b' },
+  process.env.GROQ_API_KEY && { name: 'gpt-oss-120b', url: GROQ, key: process.env.GROQ_API_KEY, model: 'openai/gpt-oss-120b' },
+  process.env.GEMINI_API_KEY && { name: 'gemini-3.5-flash', url: GEMINI, key: process.env.GEMINI_API_KEY, model: 'gemini-3.5-flash', extra: { reasoning_effort: 'low' } },
+].filter(Boolean)
+
+async function chat(url, key, payload, ms) {
+  const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(ms) })
+  if (!r.ok) throw new Error(`model ${r.status}`)
+  return (await r.json()).choices[0].message.content.trim()
+}
+const parse = (text) => JSON.parse(text.slice(text.lastIndexOf('{', text.lastIndexOf('}')), text.lastIndexOf('}') + 1))
+const score = (o) => Math.max(0, Math.min(100, Math.round(Number(o.score) || 0)))
+
+async function panel(kind, messages) {
+  const votes = (await Promise.all(PANEL.map((j) =>
+    chat(j.url, j.key, { model: j.model, temperature: 0.2, max_tokens: 700, messages, ...j.extra }, 9000).then((t) => ({ name: j.name, o: parse(t) })).catch(() => null)))).filter(Boolean)
+  if (!votes.length) return null
+  if (kind === 'judge') {
+    const ranked = votes.map((v) => ({ ...v, s: score(v.o) })).sort((a, b) => a.s - b.s), mid = ranked[Math.floor((ranked.length - 1) / 2)]
+    return { score: mid.s, reason: clip(mid.o.reason, 120), model: votes.length > 1 ? `panel median: ${ranked.map((v) => `${v.name} ${v.s}`).join(' · ')}` : mid.name }
+  }
+  const yes = votes.filter((v) => v.o.ok === true), ok = yes.length * 2 > votes.length, side = ok ? yes : votes.filter((v) => v.o.ok !== true)
+  return { ok, reason: clip(side[0].o.reason, 120), model: votes.length > 1 ? `panel ${yes.length}-${votes.length - yes.length}: ${votes.map((v) => v.name).join(' · ')}` : votes[0].name }
+}
+
+async function ai(kind, body) {
+  const [system, user, json] = PROMPTS[kind](body)
+  const messages = [{ role: 'system', content: system }, { role: 'user', content: user }]
+  if (json) { const verdict = await panel(kind, messages); if (verdict) return verdict }
+  const text = await chat('https://api.openai.com/v1/chat/completions', process.env.OPENAI_API_KEY, { model: MODEL, ...TUNING, temperature: 0.8, messages, ...(json ? { response_format: { type: 'json_object' } } : {}) }, 20000)
+  if (!json) return { text: text.slice(0, 900), model: MODEL }
+  const o = JSON.parse(text)
+  return { ...(kind === 'judge' ? { score: score(o) } : { ok: !!o.ok }), reason: clip(o.reason, 120), model: MODEL }
+}
+
+// ---- the upgrade swap: a real exactInputSingle on Uniswap v3, signed by the guild treasury
+const ROUTER = '0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E'
+const WETH = '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14'
+const USDC = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238'
+const routerAbi = parseAbi(['function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)'])
+const transport = fallback([http('https://ethereum-sepolia-rpc.publicnode.com'), http('https://sepolia.drpc.org')])
+const pub = createPublicClient({ chain: sepolia, transport })
+const key = process.env.GUILD_WALLET_KEY
+const account = key ? privateKeyToAccount(key.startsWith('0x') ? key : `0x${key}`) : null
+const wallet = account && createWalletClient({ account, chain: sepolia, transport })
+let queue = Promise.resolve()
+
+// ---- the escrow: a patron's payment is locked on Sepolia when a job is posted and released by the judge's verdict
+const ESCROW = '0x09110274d3a5473d558b700fcb94adbb79b391c0'
+const AGENTS = {
+  "scout": "0xB1b3b9e9121940240da977A4060ea98475Da39b7",
+  "scribe": "0xdb26c49D524794E9112eC2B59dEfAc3e52fb0B11",
+  "judge": "0xDd9BaF2d9Bd07b636d1F53a5B2BE545DDfbFcEa1",
+  "raven": "0x642474C1aA2CA21d83072cefA30a879810213142"
+}
+const escrowAbi = parseAbi([
+  'function post(uint256 id, string title) payable',
+  'function settle(uint256 id, address worker, uint256 workerPay, address judge, uint256 judgeFee, address owner, uint256 rentCut, uint8 score)',
+  'function fund(bytes32 node) payable',
+])
+const coin = (g) => parseEther((Math.max(0, Math.round(g)) * 0.0001).toFixed(4))
+const open = new Map()
+// transactions leave one at a time so nonces stay in order
+const tx = (make) => { const p = queue.then(make); queue = p.catch(() => {}); return p }
+const nonce = () => pub.getTransactionCount({ address: account.address, blockTag: 'pending' })
+
+function lock(title, budget) {
+  return tx(async () => {
+    const id = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))
+    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'post', args: [id, clip(title, 120)], value: coin(budget), gas: 300000n, nonce: await nonce() })
+    open.set(String(id), { budget, at: Date.now() })
+    for (const [k, v] of open) if (Date.now() - v.at > 3600000) open.delete(k)
+    return { id: String(id), hash, eth: (budget * 0.0001).toFixed(4), escrow: ESCROW }
+  })
+}
+function settle(b) {
+  const job = open.get(String(b.id)), worker = AGENTS[b.worker]
+  const pay = Math.round(Number(b.workerPay)), fee = Math.round(Number(b.judgeFee)), rent = Math.round(Number(b.rentCut) || 0)
+  if (!job || !worker || !(pay >= 0 && fee >= 0 && rent >= 0) || pay + fee + rent > job.budget) throw new Error('bad settle')
+  open.delete(String(b.id))
+  return tx(async () => {
+    const hash = await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'settle', args: [BigInt(b.id), worker, coin(pay), AGENTS.judge, coin(fee), account.address, coin(rent), Math.max(0, Math.min(100, Math.round(Number(b.score) || 0)))], gas: 900000n, nonce: await nonce() })
+    // the town only reports a payment once the chain has confirmed it
+    const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 40000 })
+    if (receipt.status !== 'success') throw new Error('settle reverted')
+    return { hash, worker, judge: AGENTS.judge }
+  })
+}
+function fund(agent) {
+  return tx(async () => ({ hash: await wallet.writeContract({ address: ESCROW, abi: escrowAbi, functionName: 'fund', args: [namehash(`${agent}.guildhalltown.eth`)], value: coin(5), gas: 200000n, nonce: await nonce() }) }))
+}
+
+// ---- governed treasury: a Bloxchain Account that pays the verified-work bonus in USDC.
+// The guild master signs, the judge submits; the Account refuses any other signer or token.
+const gov = key ? await import('./governance/treasury.mjs').catch((e) => (console.error('treasury', e.message), null)) : null
+const erc20 = parseAbi(['function balanceOf(address) view returns (uint256)', 'function transfer(address,uint256) returns (bool)'])
+let govQueue = Promise.resolve(), govToday = 0
+const governed = (make) => { const p = govQueue.then(make); govQueue = p.catch(() => {}); return p }
+function bonus(agent) {
+  return governed(async () => {
+    const vault = gov.deployment.account
+    if ((await pub.readContract({ address: USDC, abi: erc20, functionName: 'balanceOf', args: [vault] })) < 2_000_000n)
+      await tx(async () => pub.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: USDC, abi: erc20, functionName: 'transfer', args: [vault, 20_000_000n], nonce: await nonce() }) }))
+    const r = await gov.payout({ token: USDC, to: AGENTS[agent], amount: 500_000n })
+    return { ...r, usdc: '0.50', account: vault, to: AGENTS[agent] }
+  })
+}
+// the rival signs and submits its own payout; the Account refuses and the refusal is mined
+function grab() {
+  return governed(async () => ({ ...(await gov.payout({ token: USDC, to: AGENTS.raven, amount: 50_000_000n, signerName: 'raven', senderName: 'raven' })), usdc: '50', account: gov.deployment.account }))
+}
+
+function swap(coins) {
+  const run = async () => {
+    const weth = (Math.max(1, Math.min(40, coins)) * 0.0001).toFixed(4)
+    const amountIn = parseEther(weth)
+    const call = { address: ROUTER, abi: routerAbi, functionName: 'exactInputSingle', value: amountIn, account, args: [{ tokenIn: WETH, tokenOut: USDC, fee: 500, recipient: account.address, amountIn, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }
+    const { result, request } = await pub.simulateContract(call)
+    const hash = await wallet.writeContract({ ...request, nonce: await nonce() })
+    lastSwap = Date.now(); swapsToday++
+    return { hash, weth, usdc: Number(formatUnits(result, 6)).toFixed(2), from: account.address }
+  }
+  return tx(run)
+}
+
+// ---- http
+const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type' }); res.end(JSON.stringify(obj)) }
+const read = (req) => new Promise((ok, no) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 8000) { no(new Error('too large')); req.destroy() } }); req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { no(e) } }); req.on('error', no) })
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x')
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim()
+  if (url.pathname.startsWith('/api/')) {
+    if (req.method === 'OPTIONS') return send(res, 204, {})
+    try {
+      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: PANEL.map((j) => j.name) })
+      if (req.method !== 'POST') return send(res, 405, { error: 'post only' })
+      const body = await read(req)
+      if (url.pathname === '/api/ai') {
+        if (!process.env.OPENAI_API_KEY || !PROMPTS[body.kind]) return send(res, 400, { error: 'unavailable' })
+        if (!allow('ai' + ip, 90, 600000) || ++aiToday > 6000) return send(res, 429, { error: 'busy' })
+        return send(res, 200, await ai(body.kind, body))
+      }
+      if (url.pathname === '/api/swap') {
+        if (!wallet) return send(res, 400, { error: 'unavailable' })
+        if (!allow('sw' + ip, 6, 600000) || Date.now() - lastSwap < 8000 || swapsToday > 400) return send(res, 429, { error: 'busy' })
+        return send(res, 200, await swap(Number(body.coins) || 1))
+      }
+      if (url.pathname.startsWith('/api/escrow/')) {
+        if (!wallet) return send(res, 400, { error: 'unavailable' })
+        if (!allow('es' + ip, 30, 600000) || ++escrowToday > 1500) return send(res, 429, { error: 'busy' })
+        if (url.pathname === '/api/escrow/lock') return send(res, 200, await lock(body.title, Math.max(1, Math.min(60, Math.round(Number(body.budget) || 1)))))
+        if (url.pathname === '/api/escrow/settle') return send(res, 200, await settle(body))
+        if (url.pathname === '/api/escrow/fund' && AGENTS[body.agent]) return send(res, 200, await fund(body.agent))
+      }
+      if (url.pathname.startsWith('/api/treasury/')) {
+        if (!gov) return send(res, 400, { error: 'unavailable' })
+        if (!allow('gv' + ip, 20, 600000) || ++govToday > 800) return send(res, 429, { error: 'busy' })
+        if (url.pathname === '/api/treasury/bonus' && AGENTS[body.agent] && body.agent !== 'judge') return send(res, 200, await bonus(body.agent))
+        if (url.pathname === '/api/treasury/grab') return send(res, 200, await grab())
+      }
+      return send(res, 404, { error: 'not found' })
+    } catch (e) {
+      console.error(url.pathname, e.shortMessage || e.message)
+      return send(res, 502, { error: 'failed' })
+    }
+  }
+  const path = normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
+  const file = join(DIST, path === '/' || path === '\\' ? 'index.html' : path)
+  try {
+    const buf = await readFile(file)
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': file.includes('assets') ? 'public, max-age=31536000, immutable' : 'no-cache' })
+    res.end(buf)
+  } catch {
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache' })
+    res.end(await readFile(join(DIST, 'index.html')))
+  }
+}).listen(PORT, () => console.log(`guildhall on :${PORT}`))

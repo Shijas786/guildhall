@@ -1,0 +1,35 @@
+// The guild's server holds the model key and the treasury key. When it cannot be reached the town falls back to its script.
+const BASE = (import.meta.env.VITE_API as string | undefined) ?? ''
+
+async function post<T>(path: string, body: unknown, ms: number): Promise<T | null> {
+  try {
+    const r = await fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+    return r.ok ? ((await r.json()) as T) : null
+  } catch {
+    return null
+  }
+}
+
+export interface Status { ai: boolean; model: string; swap: boolean; treasury: string | null; escrow: string | null; governed?: string | null; judges?: string[] }
+export const status = (): Promise<Status | null> =>
+  fetch(BASE + '/api/status', { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+
+type Text = { text: string; model: string }
+export const writeBrief = (agent: string, title: string, feedback?: string) => post<Text>('/api/ai', { kind: 'brief', agent, title, feedback }, 22000)
+export const judgeBrief = (title: string, brief: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, brief }, 22000)
+export const findFlaw = (title: string, brief: string) => post<Text>('/api/ai', { kind: 'attack', title, brief }, 22000)
+export const offerFix = (agent: string, title: string, brief: string) => post<Text>('/api/ai', { kind: 'help', agent, title, brief }, 22000)
+export const rule = (type: 'attack' | 'help', brief: string, claim: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, brief, claim }, 22000)
+
+export interface SwapTx { hash: string; weth: string; usdc: string; from: string }
+export const swapTx = (coins: number) => post<SwapTx>('/api/swap', { coins }, 25000)
+
+export const lockJob = (title: string, budget: number) => post<{ id: string; hash: string; eth: string; escrow: string }>('/api/escrow/lock', { title, budget }, 25000)
+export const settleJob = (id: string, worker: string, workerPay: number, judgeFee: number, rentCut: number, score: number) =>
+  post<{ hash: string; worker: string; judge: string }>('/api/escrow/settle', { id, worker, workerPay, judgeFee, rentCut, score }, 45000)
+export const fundAgent = (agent: string) => post<{ hash: string }>('/api/escrow/fund', { agent }, 25000)
+
+// the guild treasury is a Bloxchain governed Account: the guild master signs a payout, the judge submits it, and the Account refuses anything else
+export interface Governed { ok: boolean; refusal: string | null; hash: string | null; usdc: string; account: string }
+export const treasuryBonus = (agent: string) => post<Governed>('/api/treasury/bonus', { agent }, 90000)
+export const treasuryGrab = () => post<Governed>('/api/treasury/grab', {}, 90000)

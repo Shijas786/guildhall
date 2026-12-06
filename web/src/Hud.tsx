@@ -1,3 +1,4 @@
+import { ensLink, ensRecord, type EnsRecord } from './chain'
 import { useEffect, useState } from 'react'
 import { RULES, STAGES, useGuild, type Kind } from './store'
 import { toggleMusic } from './sound'
@@ -12,6 +13,20 @@ const PHASE: Record<string, string> = {
   review: 'Peer review: attacks and helps',
   upgrading: 'Buying an upgrade',
   ...theme.text,
+}
+
+// what the chain says about this name, read live from ENS on Sepolia
+function EnsLine({ name }: { name: string }) {
+  const [rec, setRec] = useState<EnsRecord | null | undefined>(undefined)
+  useEffect(() => { let on = true; setRec(undefined); ensRecord(name).then((r) => on && setRec(r)); return () => { on = false } }, [name])
+  if (rec === undefined) return <div className="chain">reading ENS on Sepolia…</div>
+  if (!rec || !rec.address) return <div className="chain">ENS record not reachable right now</div>
+  return (
+    <div className="chain">
+      <b>on-chain ENS</b> · {rec.role} · {rec.address.slice(0, 6)}…{rec.address.slice(-4)} <a href={ensLink(name)} target="_blank" rel="noreferrer">verify ↗</a>
+      {rec.description && <div>{rec.description}</div>}
+    </div>
+  )
 }
 
 export default function Hud({ onProof }: { onProof: () => void }) {
@@ -35,12 +50,19 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         <div className="row"><span>Cost</span><b>{s.cost} G</b></div>
         <div className="row"><span>Jobs done</span><b>{s.agents.foreman.jobs}</b></div>
         <div className="row"><span>Rental income</span><b>{s.rentTotal} G</b></div>
-        <div className="sim">simulated ledger · see Proof</div>
+        <div className="sim">{s.server?.ai ? 'live AI agents' : 'scripted agents'} · {s.server?.swap ? 'real swaps on Sepolia' : 'simulated swaps'} · see Proof</div>
       </div>
 
       <div className="panel top">
         <div className={`phase ${s.phase}`}>{PHASE[s.phase]}</div>
         {s.jobTitle && s.phase !== 'idle' && <div className="job">#{s.jobNo} “{s.jobTitle}” · {s.budget} G</div>}
+        {s.works.filter((w) => w.job === s.jobNo).length > 0 && (
+          <div className="works">{s.works.filter((w) => w.job === s.jobNo).reverse().map((w) => (
+            <button key={w.id} className={w.passed ? 'work ok' : 'work no'} onClick={() => s.read(w)}>
+              {w.agent.split('.')[0]}'s brief · <b>{w.score}/100</b> {w.passed ? '✓' : '✗'} · read
+            </button>
+          ))}</div>
+        )}
         {s.bids.length > 0 && (
           <div className="bids">{s.bids.map((b) => (
             <span key={b.agent} className={s.worker === b.agent ? 'bid win' : 'bid'}>
@@ -80,6 +102,21 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         ))}
       </div>
 
+      {s.reading && (
+        <div className="proof" onClick={() => s.read(null)}>
+          <div className="sheet brief" onClick={(e) => e.stopPropagation()}>
+            <button className="x" onClick={() => s.read(null)}>×</button>
+            <h2>“{s.reading.title}”</h2>
+            <p className="by">written by <b>{s.reading.agent}</b> · job #{s.reading.job} · <span className="st live-ai">live AI · {s.reading.model}</span></p>
+            <pre>{s.reading.brief}</pre>
+            <div className={s.reading.passed ? 'verdict ok' : 'verdict no'}>
+              <b>judge.guildhalltown.eth: {s.reading.passed ? 'VERIFIED' : 'REJECTED'} · {s.reading.score}/100</b>
+              <div>{s.reading.reason}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {s.boardOpen && (
         <div className="proof" onClick={() => s.openBoard(false)}>
           <div className="sheet notice" onClick={(e) => e.stopPropagation()}>
@@ -104,6 +141,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         <div className="panel card">
           <button className="x" onClick={() => s.select(null)}>×</button>
           <div className="ens">{sel.ens}</div>
+          <EnsLine name={sel.ens} />
           <div className="sub">{sel.role} · {sel.id === 'foreman' ? 'Guild hall' : sel.id === 'judge' ? 'Judge tower' : STAGES[sel.level - 1]} · level {sel.level}</div>
           <div className="row"><span>Earnings</span><b>{sel.gold} G</b></div>
           <div className="row"><span>Reputation</span><b>{sel.rep}</b></div>

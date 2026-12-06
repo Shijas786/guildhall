@@ -1,0 +1,12 @@
+{
+  "mint": "0x1126f1ac6ac0db72f7b10f69a279469d6e18284e6a41f78385cb908ab50b746e",
+  "network": "sepolia",
+  "factory": "0xd0B7fb73518a6F02A06213c909EcB9F410C48Da8",
+  "account": "0xF28896BeFCb8538D3537Bd1B80D6d6Aff6865b66",
+  "owner": "0x747a16B23589D4bF3f412b0355954eD2f341c4f4",
+  "broadcaster": "0xDd9BaF2d9Bd07b636d1F53a5B2BE545DDfbFcEa1",
+  "recovery": "0xbd2E7199cE9cD9c42C7A7d5A6542350A9fBCFFF8",
+  "timeLockSec": 86400,
+  "whitelist": "0x43763f091b6fc198add726b15bac3aaad0401d2a93e6500a27e29daafe63afbf",
+  "roles": "0x6f27e0818e01858ace0f9aead1e7bc0b91166ff9fcd8734a6e30fcabc9ec702b"
+}

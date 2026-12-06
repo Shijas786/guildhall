@@ -36,3 +36,23 @@ export async function quote(coins: number): Promise<Quote | null> {
     return null
   }
 }
+
+// ENS on Sepolia (ENSv2 deployment). The guild's names are registered there and resolve through the Universal Resolver.
+const UR = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe'
+export const ensLink = (name: string) => `https://sepolia.app.ens.domains/${name}`
+export interface EnsRecord { address: string | null; role: string | null; description: string | null }
+const cache = new Map<string, Promise<EnsRecord | null>>()
+
+export function ensRecord(name: string): Promise<EnsRecord | null> {
+  let hit = cache.get(name)
+  if (!hit) {
+    const o = { name, universalResolverAddress: UR } as const
+    hit = Promise.all([
+      client.getEnsAddress(o),
+      client.getEnsText({ ...o, key: 'guild.role' }),
+      client.getEnsText({ ...o, key: 'description' }),
+    ]).then(([address, role, description]) => ({ address, role, description })).catch(() => { cache.delete(name); return null })
+    cache.set(name, hit)
+  }
+  return hit
+}

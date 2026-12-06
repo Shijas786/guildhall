@@ -318,7 +318,7 @@ function GuildHall() {
         <mesh position={[0, 3.85, 0.64]}><sphereGeometry args={[0.2, 12, 10]} /><Fill c="#ffc94d" /><Line /></mesh>
         <mesh position={[0, 5.2, 0]} rotation={[0, Math.PI / 4, 0]} castShadow><coneGeometry args={[1.1, 1.2, 4]} /><Hatch c="#e8735a" /><Line /><Crease /></mesh>
       </group>}
-      <Html position={[0, 0.1, 3.4]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign">guildhall.eth · treasury · L{HL}</div></Html>
+      <Html position={[0, 0.1, 3.4]} center distanceFactor={22} zIndexRange={[5, 0]}><div className="tag sign">guildhalltown.eth · treasury · L{HL}</div></Html>
     </group>
   )
 }
@@ -860,28 +860,7 @@ function Block({ b }: { b: (typeof BLOCKS)[number] }) {
   )
 }
 
-// warm light that only shows after dark
-function Glow({ p, r, flat }: { p: [number, number, number]; r: number; flat?: boolean }) {
-  const m = useRef<THREE.MeshBasicMaterial>(null)
-  useFrame(() => { if (m.current) { m.current.opacity = sky.night * (flat ? 0.3 : 0.55); m.current.visible = sky.night > 0.02 } })
-  return (
-    <mesh position={p} rotation={flat ? [-Math.PI / 2, 0, 0] : [0, 0, 0]}>
-      {flat ? <circleGeometry args={[r, 24]} /> : <sphereGeometry args={[r, 14, 10]} />}
-      <meshBasicMaterial ref={m} color="#ffd873" transparent opacity={0} depthWrite={false} toneMapped={false} blending={THREE.AdditiveBlending} />
-    </mesh>
-  )
-}
 
-function Lamp({ p }: { p: [number, number] }) {
-  return (
-    <group position={[p[0], 0, p[1]]}>
-      <mesh position={[0, 1, 0]} castShadow><cylinderGeometry args={[0.05, 0.07, 2, 8]} /><Fill c={INK} /></mesh>
-      <mesh position={[0, 2.1, 0]} castShadow><sphereGeometry args={[0.2, 12, 10]} /><Fill c={CREAM} /><Line /></mesh>
-      <Glow p={[0, 2.1, 0]} r={0.75} />
-      <Glow p={[0, 0.04, 0]} r={2.6} flat />
-    </group>
-  )
-}
 
 // swap stall: where earnings are converted before an upgrade
 function SwapStall() {
@@ -994,7 +973,6 @@ function Ground() {
         {[0, 1, 2, 3, 4, 5].map((i) => <mesh key={i} position={[i * 0.9, 0.4, 0]} castShadow><boxGeometry args={[0.12, 0.8, 0.12]} /><Fill /><Line /></mesh>)}
         {[0.3, 0.6].map((y) => <mesh key={y} position={[2.25, y, 0]}><boxGeometry args={[4.7, 0.07, 0.05]} /><Fill /><Line /></mesh>)}
       </group>
-      {([[-4.6, 9.6], [4.6, 9.6], [-7.5, 1.5], [3.4, -2.6]] as [number, number][]).map((p, i) => <Lamp key={i} p={p} />)}
     </>
   )
 }
