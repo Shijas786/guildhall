@@ -8,6 +8,8 @@ const WX = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }
 import { theme } from './themes'
 import { CURRENCY, STEP, eth } from '../currency.js'
 import Info from './Info'
+import Work, { useWork } from './Work'
+import { currentJob } from './api'
 import { WalletBar, useWallet } from './Wallet'
 import { useConnectModal, useChainModal } from '@rainbow-me/rainbowkit'
 
@@ -41,6 +43,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
   const s = useGuild()
   const w = useWallet()
   const { openConnectModal } = useConnectModal()
+  const work = useWork()
   const { openChainModal } = useChainModal()
   // money actions need a connected wallet on Sepolia; watching does not
   const lo = s.server?.minBounty ? Number(BigInt(s.server.minBounty) / STEP) : 20, hi = s.server?.maxBounty ? Number(BigInt(s.server.maxBounty) / STEP) : 60
@@ -83,6 +86,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             </button>
           ))}</div>
         )}
+        {s.jobNo > 0 && currentJob() && <button className="work" onClick={() => work.open({ job: currentJob() })}>See what every agent did ›</button>}
         {s.bids.length > 0 && (
           <div className="bids">{s.bids.map((b) => (
             <span key={b.agent} className={s.worker === b.agent ? 'bid win' : 'bid'}>
@@ -102,6 +106,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
         ))}
         <div className="btns">
           <button onClick={() => setMusic(toggleMusic())}>{music ? '♪ Music on' : '♪ Music off'}</button>
+          <button title="What every agent did, job by job" onClick={() => work.open({})}>Work</button>
           <button onClick={onProof}>Proof</button>
           <button title="Skip to the next time of day" onClick={skip}>{part}</button>
           <button title="Change the weather" onClick={cycle}>{WX[weather]}</button>
@@ -157,6 +162,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       )}
 
       {s.info && <Info />}
+      {work.at && <Work />}
       {s.boardOpen && (
         <div className="proof" onClick={() => s.openBoard(false)}>
           <div className="sheet notice" onClick={(e) => e.stopPropagation()}>
@@ -195,6 +201,7 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             <div className="row"><span>Rental income</span><b><Eth v={sel.rentIncome} /></b></div>
             <div className="kinds"><button onClick={() => guard(() => s.fund(sel.id))}>Fund {eth(5)}</button><button className={sel.rented ? 'on' : ''} onClick={() => guard(() => s.toggleRent(sel.id))}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
           </>}
+          <button className="work" onClick={() => work.open({ agent: sel.id === 'rival' ? 'raven' : sel.id === 'foreman' ? 'guildmaster' : sel.id })}>All work by {sel.id === 'foreman' ? 'the guild master' : sel.ens.split('.')[0]} ›</button>
           <div className="thought">“{sel.thought}”</div>
           <div className="chat">
             {(s.chats[sel.id] ?? []).slice(-6).map((l) => <div key={l.id} className={l.who === 'you' ? 'me' : 'them'}>{l.text}</div>)}

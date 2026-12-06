@@ -8,6 +8,7 @@ import { createPublicClient, createWalletClient, fallback, formatUnits, http, na
 import { privateKeyToAccount } from 'viem/accounts'
 import { CURRENCY, STEP, fmt } from './currency.js'
 import { sepolia } from 'viem/chains'
+import * as worklog from './worklog.js'
 import { openJobs } from './jobs.js'
 
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist')
@@ -83,12 +84,16 @@ const JUDGES = process.env.ANTHROPIC_API_KEY ? [process.env.JUDGE_MODEL || 'clau
 async function chat(url, key, payload, ms) {
   const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(ms) })
   if (!r.ok) throw new Error(`model ${r.status}`)
-  return (await r.json()).choices[0].message.content.trim()
+  const j = await r.json()
+  worklog.count(j.usage?.prompt_tokens, j.usage?.completion_tokens)
+  return j.choices[0].message.content.trim()
 }
 async function claude(model, system, user, ms) {
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, body: JSON.stringify({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: user }] }), signal: AbortSignal.timeout(ms) })
   if (!r.ok) throw new Error(`judge ${r.status}`)
-  return (await r.json()).content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim()
+  const j = await r.json()
+  worklog.count(j.usage?.input_tokens, j.usage?.output_tokens)
+  return j.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim()
 }
 const parse = (text) => JSON.parse(text.slice(text.lastIndexOf('{', text.lastIndexOf('}')), text.lastIndexOf('}') + 1))
 const score = (o) => Math.max(0, Math.min(100, Math.round(Number(o.score) || 0)))
@@ -112,6 +117,56 @@ async function ai(kind, body) {
   if (!json) return { text: kind === 'line' ? clip(text.replace(/^["“]|["”]$/g, ''), 110) : text.slice(0, 900), model: MODEL }
   const o = JSON.parse(text)
   return { ...(kind === 'judge' ? { score: score(o) } : { ok: !!o.ok }), reason: clip(o.reason, 120), model: MODEL }
+}
+
+// ---- the work log: each model call is recorded here, by the server, with what was asked, the full answer,
+// the model that gave it, how long it took and the tokens it used. The browser cannot write these entries.
+const WORK = { brief: 'brief', judge: 'verdict', attack: 'attack', help: 'fix', rule: 'ruling', line: 'speech', chat: 'chat' }
+async function worked(kind, body) {
+  const m = { tin: 0, tout: 0 }, t0 = Date.now()
+  const judging = kind === 'judge' || kind === 'rule'
+  const base = { job: worklog.jobKey(body.work), source: 'server', kind: WORK[kind], agent: judging ? 'judge' : worklog.who(kind === 'attack' ? body.agent || 'rival' : body.agent), title: clip(body.title, 120) || undefined }
+  if (judging && (body.of || body.agent)) base.about = worklog.who(body.of || body.agent)
+  if (kind === 'rule') base.on = body.type === 'attack' ? 'attack' : 'fix'
+  // a visitor's private chat is counted but its words are not kept
+  const asked = kind === 'chat' ? undefined : String(PROMPTS[kind](body)[1]).slice(0, 2400)
+  try {
+    const out = await worklog.meter.run(m, () => ai(kind, body))
+    const text = kind === 'chat' ? '(private chat with a visitor: the words are not stored)' : out.text ?? out.reason
+    worklog.record({ ...base, model: out.model, ms: Date.now() - t0, tin: m.tin, tout: m.tout, asked, text, ...(kind === 'judge' ? { score: out.score, ok: out.score >= 60 } : {}), ...(kind === 'rule' ? { ok: out.ok } : {}) })
+    return out
+  } catch (e) {
+    worklog.record({ ...base, ms: Date.now() - t0, tin: m.tin, tout: m.tout, asked, text: '', error: clip(e.message, 120) })
+    throw e
+  }
+}
+// what the browser reports about the town (bids, awards, payments): stored as reported, never as server-measured work.
+// A reported transaction link is checked against Sepolia and the entry is marked with what the chain says.
+const TOWN = new Set(['job', 'bid', 'award', 'verdict', 'payment', 'swap', 'upgrade', 'attack', 'help', 'rent'])
+const TXLINK = /^https:\/\/sepolia\.etherscan\.io\/tx\/(0x[0-9a-f]{64})$/
+function reported(b) {
+  const job = worklog.jobKey(b.job), text = clip(b.text, 400)
+  if (!job || !TOWN.has(b.kind) || !text) throw new Error('bad event')
+  const hash = TXLINK.exec(String(b.link ?? ''))?.[1]
+  const amount = /^-?\d{1,30}$/.test(String(b.amount ?? '')) ? String(b.amount) : undefined
+  const ev = worklog.record({ job, source: 'browser', kind: b.kind, agent: worklog.who(b.actor), text, amount, title: b.kind === 'job' ? clip(b.title, 120) || undefined : undefined, mock: /^MOCK\b/.test(text) || undefined, tx: hash, chain: hash ? 'checking' : undefined })
+  if (hash) void receipt(hash).then((p) => worklog.update(ev.id, p))
+  return { id: ev.id }
+}
+// one lookup per transaction hash, shared by every entry that links it, and at most 20 lookups waiting at once
+const receipts = new Map()
+let watching = 0
+function receipt(hash) {
+  let r = receipts.get(hash)
+  if (r) return r
+  if (watching >= 20) return Promise.resolve({ chain: 'unchecked' })
+  watching++
+  r = pub.waitForTransactionReceipt({ hash, timeout: 90000 })
+    .then((x) => ({ chain: x.status === 'success' ? 'confirmed' : 'reverted', block: Number(x.blockNumber) }), () => { receipts.delete(hash); return { chain: 'not found' } })
+    .finally(() => watching--)
+  receipts.set(hash, r)
+  if (receipts.size > 2000) receipts.delete(receipts.keys().next().value)
+  return r
 }
 
 // ---- the upgrade swap: a real exactInputSingle on Uniswap v3, signed by the guild treasury
@@ -199,6 +254,11 @@ createServer(async (req, res) => {
       if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, ...jobs.limits(), rentals: jobs.rentals(), governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1) })
       if (req.method === 'GET' && url.pathname === '/api/jobs') return send(res, 200, { jobs: jobs.recent() })
       if (req.method === 'GET' && url.pathname.startsWith('/api/jobs/')) { const j = jobs.get(url.pathname.slice(10)); return j ? send(res, 200, j) : send(res, 404, { error: 'not found' }) }
+      if (req.method === 'GET' && url.pathname === '/api/work/jobs') return send(res, 200, { jobs: worklog.jobs() })
+      if (req.method === 'GET' && url.pathname === '/api/work') {
+        const job = worklog.jobKey(url.searchParams.get('job')), agent = url.searchParams.get('agent')
+        return send(res, 200, { events: job ? worklog.ofJob(job) : agent ? worklog.ofAgent(worklog.who(agent)) : [] })
+      }
       if (req.method !== 'POST') return send(res, 405, { error: 'post only' })
       const body = await read(req)
       if (url.pathname === '/api/ai') {
@@ -207,14 +267,18 @@ createServer(async (req, res) => {
         // work on a job is only written for a job the server has seen funded, and is judged from the server's own copy
         if (body.job && ['brief', 'judge'].includes(body.kind)) {
           if (!jobs.canRun(body.job)) return send(res, 402, { error: 'job is not funded' })
-          if (body.kind === 'brief') { const out = await ai('brief', body); jobs.wrote(body.job, name(body.agent), out.text, out.model); return send(res, 200, out) }
+          if (body.kind === 'brief') { const out = await worked('brief', body); jobs.wrote(body.job, name(body.agent), out.text, out.model); return send(res, 200, out) }
           const work = jobs.latestWork(body.job, name(body.agent))
           if (!work) return send(res, 400, { error: 'no work to judge' })
-          const verdict = await ai('judge', { ...body, brief: work.text })
+          const verdict = await worked('judge', { ...body, brief: work.text })
           jobs.judged(work.id, verdict)
           return send(res, 200, verdict)
         }
-        return send(res, 200, await ai(body.kind, body))
+        return send(res, 200, await worked(body.kind, body))
+      }
+      if (url.pathname === '/api/work/event') {
+        if (!allow('wk' + ip, 600, 600000)) return send(res, 429, { error: 'busy' })
+        return send(res, 200, reported(body))
       }
       if (url.pathname === '/api/swap') {
         if (!wallet) return send(res, 400, { error: 'unavailable' })
