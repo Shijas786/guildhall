@@ -22,10 +22,10 @@ export interface Made extends Text { id?: string; type?: JobType; lang?: string;
 // for a kept piece of work only its id travels back; a brief is short enough to send as text
 const ref = (brief: string, work?: string) => (work ? { work } : { brief })
 export const writeBrief = (agent: string, title: string, feedback?: string, type: JobType = 'brief') => post<Made>('/api/ai', { kind: 'brief', agent, title, feedback, type }, type === 'brief' ? 22000 : 110000)
-export const judgeBrief = (title: string, brief: string, work?: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, ...ref(brief, work) }, work ? 60000 : 22000)
+export const judgeBrief = (title: string, brief: string, work?: string) => post<{ score: number; reason: string; model: string }>('/api/ai', { kind: 'judge', title, ...ref(brief, work) }, work ? 95000 : 55000)
 export const findFlaw = (title: string, brief: string, work?: string) => post<Text>('/api/ai', { kind: 'attack', title, ...ref(brief, work) }, work ? 50000 : 22000)
 export const offerFix = (agent: string, title: string, brief: string, work?: string) => post<Text>('/api/ai', { kind: 'help', agent, title, ...ref(brief, work) }, work ? 50000 : 22000)
-export const rule = (type: 'attack' | 'help', brief: string, claim: string, work?: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, claim, ...ref(brief, work) }, work ? 50000 : 22000)
+export const rule = (type: 'attack' | 'help', brief: string, claim: string, work?: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, claim, ...ref(brief, work) }, work ? 95000 : 55000)
 
 // what an agent says out loud about what just happened to it, and what it answers when a visitor talks to it
 export const speak = (agent: string, event: string, title: string, heard: string[]) => post<Text>('/api/ai', { kind: 'line', agent, event, title, heard }, 4500)
