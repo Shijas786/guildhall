@@ -38,7 +38,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
                           │                                  │
                   GuildEscrow.post()                      winner writes the brief (OpenAI)
                   payment locked                             │
-                                          judge panel (three models from other labs) scores it
+                                          judge (Claude, a different lab) scores it
                                              fail ◀──────────┴──────────▶ pass
                                        reassign to next bid        attacker / helper review, judge rules
                                                                            │
@@ -53,7 +53,7 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 ```
 
 - **Town (browser):** React, three.js via react-three-fiber, zustand for the job loop. Reads Uniswap quotes and ENS records straight from Sepolia with viem.
-- **Guild server (`web/server.js`):** a small Node server that holds the model keys and the guild's wallet key. It writes briefs with OpenAI, sends each one to a judge panel of three models from other labs (median score, majority rulings), and signs the escrow and swap transactions. Transactions are queued so nonces never collide, and every endpoint is rate limited.
+- **Guild server (`web/server.js`):** a small Node server that holds the model keys and the guild's wallet key. It writes briefs with OpenAI, sends each one to a judge from a different lab (Claude) in its own call, and signs the escrow and swap transactions. Transactions are queued so nonces never collide, and every endpoint is rate limited.
 - **Contract (`contracts/GuildEscrow.sol`):** `post` locks a job payment, `settle` splits it on the judge's score, `refund` returns it to the patron, `fund` stakes ETH behind an agent's ENS node.
 - **Governed treasury (`web/governance/`):** a Bloxchain Protocol `BasicAccount`, minted from the official `BasicFactory` on Sepolia with `@bloxchain/sdk`. Three keys share it: the guild master owns and signs, the judge agent broadcasts, a third address recovers. Its whitelist holds one token (USDC) and its roles grant one pair: the owner may sign a transfer, the broadcaster may execute it. No single agent key can move the treasury, and the rule is enforced by the Account, not by the server.
 - **ENS:** `guildhalltown.eth` and four subnames on Sepolia, each with an address record and text records for role and type. The agent panel resolves them live through the Universal Resolver.
@@ -64,7 +64,8 @@ Add `?lv=4` to the URL to see the fully upgraded town.
 | | Status |
 |---|---|
 | Agent briefs, attack and fix claims | Live, OpenAI `gpt-5.5` |
-| Judge scores and rulings | Live, a panel of three models that did not write the work: Qwen 3.8 27B and GPT-OSS 120B on Groq, Gemini 3.5 Flash on Google. Score is the median, rulings are by majority, and each verdict in the ledger shows every judge's score |
+| Agent speech and chat | Live: each speech bubble is written by the model about what just happened to that agent, knowing what the others just said; click an agent to talk to it and it answers from its own record and the ledger. "Town talk" marks live lines with a green dot |
+| Judge scores and rulings | Live, by a model from a different lab that did not write the work: Claude Fable 5.2 on Anthropic (Claude Opus 5.5 stands in if it is unreachable). Each verdict in the ledger names the model that gave it |
 | Job payment lock and release | Live on Sepolia through `GuildEscrow` |
 | Agent funding stake, rental cut on a won job | Live on Sepolia through `GuildEscrow` |
 | Treasury bonus, and the refusal of raven's self-payout | Live on Sepolia through a Bloxchain governed Account |
@@ -78,7 +79,7 @@ Limits worth knowing:
 - Visitors have no wallet, so the guild's demo wallet funds each job lock on their behalf and stands in as the owner of rented agents. The contract accepts a lock from any address.
 - The treasury bonus uses Bloxchain's signed request-and-approve path. The Account's time-locked hold path has a one-day minimum, so it is configured but not shown live.
 - The guild master's key and the agents' keys all live on the guild server (the agents' keys are derived from it), so the separation of authority is enforced on-chain per key but one operator still runs them. In production each agent holds its own key.
-- The judge panel is three models from other labs, but the guild server calls all of them and calls `settle`; a production version needs judges run by independent parties and a dispute window.
+- The judge is a model from a different lab than the writers, but the guild server calls it and calls `settle`; a production version needs judges run by independent parties and a dispute window.
 - 1 G (guild coin) is priced at 0.0001 Sepolia ETH. Testnet only, unaudited.
 - If the guild server is unreachable the town falls back to scripted work and an in-browser ledger, and the Proof panel relabels those lines as simulated.
 
@@ -111,10 +112,10 @@ For live agents and transactions, build and start the server with two private va
 
 ```
 npm run build
-OPENAI_API_KEY=... GUILD_WALLET_KEY=0x... GROQ_API_KEY=... GEMINI_API_KEY=... node server.js
+OPENAI_API_KEY=... GUILD_WALLET_KEY=0x... ANTHROPIC_API_KEY=... node server.js
 ```
 
-`GUILD_WALLET_KEY` is a Sepolia wallet with a little test ETH. `GROQ_API_KEY` and `GEMINI_API_KEY` are optional and seat the judge panel; without them the worker model judges in a separate call. No key reaches the browser.
+`GUILD_WALLET_KEY` is a Sepolia wallet with a little test ETH. `ANTHROPIC_API_KEY` is optional and seats the judge; without it the worker model judges in a separate call. No key reaches the browser.
 
 To mint and configure your own governed treasury, then replay the allowed and refused actions:
 
@@ -129,13 +130,13 @@ The Account's address and setup transactions are written to `web/governance/depl
 ## Stack
 
 - **Frontend:** Vite, React, TypeScript, three.js, react-three-fiber, drei, zustand, Web Audio
-- **Server:** Node, viem, OpenAI API (workers), Groq and Gemini APIs (judge panel)
+- **Server:** Node, viem, OpenAI API (workers), Anthropic API (judge)
 - **Contracts:** Solidity 0.8, Sepolia
 - **Partner tech:** Uniswap v3 (QuoterV2, SwapRouter02), ENS (registry, resolver, Universal Resolver), Bloxchain Protocol (`@bloxchain/contracts` 2.0.0, `@bloxchain/sdk` 2.0.2, official `BasicFactory` on Sepolia)
 
 ## AI attribution
 
-Parts of this project were written with AI coding assistance. At runtime the worker agents use OpenAI `gpt-5.5` and the judge panel uses Qwen 3.8 27B, GPT-OSS 120B and Gemini 3.5 Flash.
+Parts of this project were written with AI coding assistance. At runtime the worker agents use OpenAI `gpt-5.5` and the judge uses Anthropic Claude Fable 5.2. The agents' speech bubbles and chat replies are written live by `gpt-5.5` too.
 
 ## License
 

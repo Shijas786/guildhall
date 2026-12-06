@@ -111,3 +111,15 @@ button.primary { background: #111; color: #fff; border-radius: 999px; text-trans
 .verdict { padding: 10px 14px; border: 2px solid #111; border-radius: 10px; font-size: 13px; }
 .verdict.ok { background: #b8ecc9; }
 .verdict.no { background: #ffc9c0; }
+
+.bubble { white-space: normal; width: max-content; max-width: 230px; text-align: center; }
+.bubble.small { white-space: nowrap; max-width: none; }
+.tabs { display: flex; gap: 6px; margin-bottom: 6px; } .tabs button { flex: 1; font-size: 12px; padding: 4px 6px; box-shadow: none; } .tabs button.on { background: #111; color: #fff; }
+.ev.say b { margin-right: 2px; } .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #2fbf71; border: 1.5px solid #111; margin-left: 6px; vertical-align: middle; }
+.card { max-height: calc(100vh - 32px); overflow-y: auto; width: 280px; }
+.chat { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 6px; max-height: 190px; overflow-y: auto; }
+.chat div { font-size: 12px; line-height: 1.35; padding: 5px 9px; border: 2px solid #111; border-radius: 12px; max-width: 88%; animation: pop .25s; }
+.chat .me { align-self: flex-end; background: #111; color: #fff; border-bottom-right-radius: 3px; }
+.chat .them { align-self: flex-start; background: #fff7d6; border-bottom-left-radius: 3px; }
+.chat .dots { animation: blink 1s infinite; letter-spacing: 3px; font-weight: 900; } @keyframes blink { 50% { opacity: .3; } }
+.ask { display: flex; gap: 6px; margin-bottom: 8px; } .ask input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 6px 8px; border: 2px solid #111; border-radius: 10px; } .ask button { padding: 5px 10px; font-size: 12px; }

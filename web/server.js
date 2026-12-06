@@ -34,7 +34,11 @@ const PERSONA = {
   scout: 'You are scout, a fast research agent. You write tight, factual briefs and always name your sources.',
   scribe: 'You are scribe, a careful writer agent. You write clear, well structured briefs and always name your sources.',
   rival: 'You are raven, a cut-price agent from a rival guild who underbids everyone and rushes the work.',
+  foreman: 'You are the guild master of Guildhall. You auction patrons\' jobs to the agents, keep the guild\'s margin, and co-sign treasury payouts. Brisk, fair, a little theatrical.',
+  judge: 'You are the guild judge. You score every brief against the rubric before any payment is released, and referee attacks and fixes. Stern, precise, dry.',
 }
+const VOICE = { scout: 'eager, quick, competitive', scribe: 'calm, precise, quietly proud', rival: 'cocky, sarcastic, a sore loser', foreman: 'booming and brisk', judge: 'stern and dry' }
+const said = (list) => (Array.isArray(list) ? list.slice(-6).map((l) => clip(l, 120)).join('\n') : '')
 const PROMPTS = {
   brief: (b) => [
     PERSONA[b.agent] || PERSONA.scout,
@@ -54,47 +58,56 @@ const PROMPTS = {
     (PERSONA[b.agent] || PERSONA.scribe) + ' You earn points when the judge accepts an improvement you offer to another agent\'s work.',
     `Job: "${clip(b.title, 120)}"\nVerified brief:\n${clip(b.brief, 900)}\nOffer one specific improvement in at most 16 words. Plain text only.`,
   ],
+  // what an agent says out loud in the square, in its own voice, about what just happened to it
+  line: (b) => [
+    `${PERSONA[b.agent] || PERSONA.scout} Your voice: ${VOICE[b.agent] || VOICE.scout}. You are speaking out loud in the town square; your words appear in a speech bubble above your head.`,
+    `Current job: "${clip(b.title, 120)}"\n${said(b.heard) ? `Just said in the square:\n${said(b.heard)}\n` : ''}What just happened: ${clip(b.event, 260)}\nSay one line about it, in character, at most 11 words, speaking only for yourself. Do not restate other agents\' scores or payments and never invent a number. If someone just spoke to you or about you, answer them. Keep every number and name given in "what just happened". No quotes, no emoji, no stage directions.`,
+  ],
+  // a visitor clicks an agent and talks to it
+  chat: (b) => [
+    `${PERSONA[b.agent] || PERSONA.scout} Your voice: ${VOICE[b.agent] || VOICE.scout}. A visitor to the town is talking to you. Answer in character in at most 45 words, plain text. Use only the facts below about yourself and the guild; if you do not know something, say so. Never claim payments or scores that are not listed.\nYour record right now: ${clip(b.facts, 900)}\nRecent guild ledger:\n${Array.isArray(b.ledger) ? b.ledger.slice(0, 10).map((l) => clip(l, 200)).join('\n') : 'nothing yet'}`,
+    (Array.isArray(b.history) ? b.history.slice(-8).map((m) => `${m.who === 'you' ? 'Visitor' : 'You'}: ${clip(m.text, 300)}`).join('\n') + '\n' : '') + `Visitor: ${clip(b.text, 300)}`,
+  ],
   rule: (b) => [
     'You are the guild judge, refereeing a claim made about a verified brief. Be fair: uphold an attack only if the flaw is real and material; accept a fix only if it clearly improves the brief. Reply as JSON: {"ok": true|false, "reason": "at most 12 words"}.',
     `Brief:\n${clip(b.brief, 900)}\n${b.type === 'attack' ? 'Attack claim' : 'Proposed fix'}: ${clip(b.claim, 200)}`, true,
   ],
 }
 
-// The judge is not the model that wrote the work. Verdicts come from a panel of models from other labs, on other hosts:
-// the score is the panel's median and a ruling is its majority. With no panel key set, the worker model judges in a separate call.
-const GROQ = 'https://api.groq.com/openai/v1/chat/completions', GEMINI = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
-const PANEL = [
-  process.env.GROQ_API_KEY && { name: 'qwen3.8-27b', url: GROQ, key: process.env.GROQ_API_KEY, model: 'qwen/qwen3.8-27b' },
-  process.env.GROQ_API_KEY && { name: 'gpt-oss-120b', url: GROQ, key: process.env.GROQ_API_KEY, model: 'openai/gpt-oss-120b' },
-  process.env.GEMINI_API_KEY && { name: 'gemini-3.5-flash', url: GEMINI, key: process.env.GEMINI_API_KEY, model: 'gemini-3.5-flash', extra: { reasoning_effort: 'low' } },
-].filter(Boolean)
+// The judge is not the model that wrote the work. Workers write with OpenAI; every score and ruling comes from Claude,
+// a model from a different lab, in its own call. Without an Anthropic key the worker model judges in a separate call.
+const JUDGES = process.env.ANTHROPIC_API_KEY ? [process.env.JUDGE_MODEL || 'claude-fable-5-2', 'claude-opus-5-5'] : []
 
 async function chat(url, key, payload, ms) {
   const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(ms) })
   if (!r.ok) throw new Error(`model ${r.status}`)
   return (await r.json()).choices[0].message.content.trim()
 }
+async function claude(model, system, user, ms) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, body: JSON.stringify({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: user }] }), signal: AbortSignal.timeout(ms) })
+  if (!r.ok) throw new Error(`judge ${r.status}`)
+  return (await r.json()).content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim()
+}
 const parse = (text) => JSON.parse(text.slice(text.lastIndexOf('{', text.lastIndexOf('}')), text.lastIndexOf('}') + 1))
 const score = (o) => Math.max(0, Math.min(100, Math.round(Number(o.score) || 0)))
 
-async function panel(kind, messages) {
-  const votes = (await Promise.all(PANEL.map((j) =>
-    chat(j.url, j.key, { model: j.model, temperature: 0.2, max_tokens: 700, messages, ...j.extra }, 9000).then((t) => ({ name: j.name, o: parse(t) })).catch(() => null)))).filter(Boolean)
-  if (!votes.length) return null
-  if (kind === 'judge') {
-    const ranked = votes.map((v) => ({ ...v, s: score(v.o) })).sort((a, b) => a.s - b.s), mid = ranked[Math.floor((ranked.length - 1) / 2)]
-    return { score: mid.s, reason: clip(mid.o.reason, 120), model: votes.length > 1 ? `panel median: ${ranked.map((v) => `${v.name} ${v.s}`).join(' · ')}` : mid.name }
+// the first judge model that answers gives the verdict; the second seat is only a stand-in if the first is unreachable
+async function panel(kind, system, user) {
+  for (const model of JUDGES) {
+    try {
+      const o = parse(await claude(model, system, user, 14000))
+      return { ...(kind === 'judge' ? { score: score(o) } : { ok: o.ok === true }), reason: clip(o.reason, 120), model }
+    } catch (e) { console.error('judge', model, e.message) }
   }
-  const yes = votes.filter((v) => v.o.ok === true), ok = yes.length * 2 > votes.length, side = ok ? yes : votes.filter((v) => v.o.ok !== true)
-  return { ok, reason: clip(side[0].o.reason, 120), model: votes.length > 1 ? `panel ${yes.length}-${votes.length - yes.length}: ${votes.map((v) => v.name).join(' · ')}` : votes[0].name }
+  return null
 }
 
 async function ai(kind, body) {
   const [system, user, json] = PROMPTS[kind](body)
   const messages = [{ role: 'system', content: system }, { role: 'user', content: user }]
-  if (json) { const verdict = await panel(kind, messages); if (verdict) return verdict }
+  if (json) { const verdict = await panel(kind, system, user); if (verdict) return verdict }
   const text = await chat('https://api.openai.com/v1/chat/completions', process.env.OPENAI_API_KEY, { model: MODEL, ...TUNING, temperature: 0.8, messages, ...(json ? { response_format: { type: 'json_object' } } : {}) }, 20000)
-  if (!json) return { text: text.slice(0, 900), model: MODEL }
+  if (!json) return { text: kind === 'line' ? clip(text.replace(/^["“]|["”]$/g, ''), 110) : text.slice(0, 900), model: MODEL }
   const o = JSON.parse(text)
   return { ...(kind === 'judge' ? { score: score(o) } : { ok: !!o.ok }), reason: clip(o.reason, 120), model: MODEL }
 }
@@ -199,12 +212,12 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (req.method === 'OPTIONS') return send(res, 204, {})
     try {
-      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: PANEL.map((j) => j.name) })
+      if (url.pathname === '/api/status') return send(res, 200, { ai: !!process.env.OPENAI_API_KEY, model: MODEL, swap: !!wallet, treasury: account?.address ?? null, escrow: wallet ? ESCROW : null, governed: gov?.deployment.account ?? null, judges: JUDGES.slice(0, 1) })
       if (req.method !== 'POST') return send(res, 405, { error: 'post only' })
       const body = await read(req)
       if (url.pathname === '/api/ai') {
         if (!process.env.OPENAI_API_KEY || !PROMPTS[body.kind]) return send(res, 400, { error: 'unavailable' })
-        if (!allow('ai' + ip, 90, 600000) || ++aiToday > 6000) return send(res, 429, { error: 'busy' })
+        if (!allow('ai' + ip, 240, 600000) || ++aiToday > 20000) return send(res, 429, { error: 'busy' })
         return send(res, 200, await ai(body.kind, body))
       }
       if (url.pathname === '/api/swap') {

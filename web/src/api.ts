@@ -21,6 +21,11 @@ export const findFlaw = (title: string, brief: string) => post<Text>('/api/ai', 
 export const offerFix = (agent: string, title: string, brief: string) => post<Text>('/api/ai', { kind: 'help', agent, title, brief }, 22000)
 export const rule = (type: 'attack' | 'help', brief: string, claim: string) => post<{ ok: boolean; reason: string; model: string }>('/api/ai', { kind: 'rule', type, brief, claim }, 22000)
 
+// what an agent says out loud about what just happened to it, and what it answers when a visitor talks to it
+export const speak = (agent: string, event: string, title: string, heard: string[]) => post<Text>('/api/ai', { kind: 'line', agent, event, title, heard }, 4500)
+export const talk = (agent: string, text: string, facts: string, ledger: string[], history: { who: string; text: string }[]) =>
+  post<Text>('/api/ai', { kind: 'chat', agent, text, facts, ledger, history }, 22000)
+
 export interface SwapTx { hash: string; weth: string; usdc: string; from: string }
 export const swapTx = (coins: number) => post<SwapTx>('/api/swap', { coins }, 25000)
 

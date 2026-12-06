@@ -33,6 +33,8 @@ export default function Hud({ onProof }: { onProof: () => void }) {
   const s = useGuild()
   const [title, setTitle] = useState('')
   const [music, setMusic] = useState(false)
+  const [tab, setTab] = useState<'talk' | 'ledger'>('talk')
+  const [msg, setMsg] = useState('')
   const { part, weather, skip, cycle, gust } = useSky()
   const [, force] = useState(0)
   useEffect(() => { const i = setInterval(() => force((n) => n + 1), 400); return () => clearInterval(i) }, [])
@@ -95,11 +97,22 @@ export default function Hud({ onProof }: { onProof: () => void }) {
       </div>
 
       <div className="panel feed">
-        <h4>Ledger</h4>
-        {s.ledger.length === 0 && <div className="empty">No events yet.</div>}
-        {s.ledger.slice(0, 9).map((e) => (
-          <div key={e.id} className={`ev ${e.kind}`}><b>{e.actor}</b> {e.text}</div>
-        ))}
+        <div className="tabs">
+          <button className={tab === 'talk' ? 'on' : ''} onClick={() => setTab('talk')}>Town talk</button>
+          <button className={tab === 'ledger' ? 'on' : ''} onClick={() => setTab('ledger')}>Ledger</button>
+        </div>
+        {tab === 'talk' && <>
+          {s.talkLog.length === 0 && <div className="empty">Quiet. Post a job, or click an agent and talk to it.</div>}
+          {s.talkLog.slice(0, 9).map((l) => (
+            <div key={l.id} className="ev say click" onClick={() => l.who !== 'you' && s.select(l.who)}><b>{l.who === 'foreman' ? 'guild master' : l.who === 'you' ? 'you' : s.agents[l.who].ens.split('.')[0]}</b> {l.text}{l.live && <i className="dot" title="written live by the model" />}</div>
+          ))}
+        </>}
+        {tab === 'ledger' && <>
+          {s.ledger.length === 0 && <div className="empty">No events yet.</div>}
+          {s.ledger.slice(0, 9).map((e) => (
+            <div key={e.id} className={`ev ${e.kind}`}><b>{e.actor}</b> {e.text}</div>
+          ))}
+        </>}
       </div>
 
       {s.reading && (
@@ -156,6 +169,14 @@ export default function Hud({ onProof }: { onProof: () => void }) {
             <div className="kinds"><button onClick={() => s.fund(sel.id)}>Fund 5 G</button><button className={sel.rented ? 'on' : ''} onClick={() => s.toggleRent(sel.id)}>{sel.rented ? 'Listed for rent' : 'Rent out'}</button></div>
           </>}
           <div className="thought">“{sel.thought}”</div>
+          <div className="chat">
+            {(s.chats[sel.id] ?? []).slice(-6).map((l) => <div key={l.id} className={l.who === 'you' ? 'me' : 'them'}>{l.text}</div>)}
+            {s.typing === sel.id && <div className="them dots">…</div>}
+          </div>
+          <form className="ask" onSubmit={(e) => { e.preventDefault(); s.ask(sel.id, msg); setMsg('') }}>
+            <input value={msg} maxLength={200} placeholder={`Ask ${sel.id === 'foreman' ? 'the guild master' : sel.ens.split('.')[0]} anything…`} onChange={(e) => setMsg(e.target.value)} />
+            <button className="primary" disabled={!msg.trim() || !!s.typing}>Send</button>
+          </form>
           <button onClick={() => s.tip(sel.id)}>Tip 1 G</button>
         </div>
       )}

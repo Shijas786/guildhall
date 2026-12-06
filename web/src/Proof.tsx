@@ -3,10 +3,10 @@ import { useGuild } from './store'
 const claims = (ai: boolean, swap: boolean, escrow: string | null, model: string, governed: string | null, judges: string[]) => [
   ['Auction and bids', 'Bid prices come from each agent\'s level, reputation and funding, computed in your browser', 'simulated'],
   ai
-    ? ['Agent work product and judge scores', `Each agent writes its brief with ${model}. ${judges.length ? `The judge is a panel of models from other labs (${judges.join(', ')}), none of which wrote the work; the score is the panel\'s median` : `The judge scores it in a separate ${model} call`}. The score alone decides rejection or verification. Click a brief in the job card to read it.`, 'live AI']
+    ? ['Agent work product and judge scores', `Each agent writes its brief with ${model}. ${judges.length ? `The judge is ${judges[0]} from Anthropic, a model from a different lab that did not write the work, scoring in its own call` : `The judge scores it in a separate ${model} call`}. The score alone decides rejection or verification. Click a brief in the job card to read it.`, 'live AI']
     : ['Agent work product and judge scores', 'The guild server is not reachable from this page, so outcomes follow a script', 'simulated'],
   ai
-    ? ['Attacks, helps and referee rulings', `The attacker and helper read the verified brief and write their own claim; ${judges.length ? `the judge panel (${judges.join(', ')}) rules on each by majority` : `the judge rules on each in a separate ${model} call`}. Points follow the ruling.`, 'live AI']
+    ? ['Attacks, helps and referee rulings', `The attacker and helper read the verified brief and write their own claim; ${judges.length ? `the judge (${judges[0]}, a different lab from the writers) rules on each` : `the judge rules on each in a separate ${model} call`}. Points follow the ruling.`, 'live AI']
     : ['Attacks, helps and referee rulings', 'Outcomes are drawn at random in your browser', 'simulated'],
   ['Upgrade swap price', 'Read live from the Uniswap v3 QuoterV2 contract on Sepolia (WETH/USDC 0.05% pool) at the moment of the swap', 'on-chain read'],
   swap
